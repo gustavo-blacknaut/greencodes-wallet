@@ -1,4 +1,4 @@
-const stroke = (paths) =>
+const stroke = (paths: string): string =>
   `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 
 export const I = {
@@ -24,10 +24,11 @@ export const I = {
   plus: stroke('<path d="M12 5v14"/><path d="M5 12h14"/>'),
   flask: stroke('<path d="M9 3h6"/><path d="M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/>'),
   trash: stroke('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>'),
-};
+} as const;
 
+export type IconName = keyof typeof I;
 
-export const COLOR = {
+export const COLOR: Record<string, string> = {
   BTC: '#f7931a',
   LTC: '#345d9d',
   SOL: '#9b6bff',
@@ -38,7 +39,7 @@ export const COLOR = {
   USDC: '#2775ca',
 };
 
-const LOGOS = {
+const LOGOS: Record<string, string> = {
   BTC: `<circle cx="16" cy="16" r="16" fill="#f7931a"/><path fill="#fff" d="M22.2 14c.3-2-1.2-3-3.3-3.8l.7-2.7-1.6-.4-.7 2.6-1.3-.3.7-2.6-1.6-.4-.7 2.7-1-.3-2.3-.5-.4 1.7s1.2.3 1.2.3c.7.2.8.6.8 1l-.8 3.1.2.1-.2-.1-1.1 4.4c-.1.2-.3.5-.8.4 0 0-1.2-.3-1.2-.3l-.8 1.8 2.1.5 1.2.3-.7 2.7 1.6.4.7-2.7 1.3.3-.7 2.7 1.6.4.7-2.7c2.8.5 4.9.3 5.8-2.2.7-2-.1-3.2-1.5-3.9 1-.2 1.8-.9 2-2.4zm-3.7 5.2c-.5 2-3.9.9-5 .7l.9-3.6c1.1.3 4.6.8 4.1 2.9zm.5-5.3c-.5 1.8-3.3.9-4.2.7l.8-3.2c.9.2 3.9.6 3.4 2.5z"/>`,
   LTC: `<circle cx="16" cy="16" r="16" fill="#345d9d"/><path fill="#fff" d="m10.4 19.6-1.6.6.8-3.1 1.6-.6L13.5 8h5.6l-1.7 6.3 1.6-.6-.8 3.1-1.6.6-1.2 4.4h8.5l-1 3.6H8.6z"/>`,
   SOL: `<circle cx="16" cy="16" r="16" fill="#101010"/><defs><linearGradient id="lg-sol" x1="8" y1="24" x2="24" y2="8" gradientUnits="userSpaceOnUse"><stop stop-color="#9945ff"/><stop offset="1" stop-color="#14f195"/></linearGradient></defs><g fill="url(#lg-sol)"><path d="M10.6 19.4a.7.7 0 0 1 .5-.2h12.4c.3 0 .5.4.2.6l-2.4 2.4a.7.7 0 0 1-.5.2H8.4c-.3 0-.5-.4-.2-.6z"/><path d="M10.6 9.8a.7.7 0 0 1 .5-.2h12.4c.3 0 .5.4.2.6l-2.4 2.4a.7.7 0 0 1-.5.2H8.4c-.3 0-.5-.4-.2-.6z"/><path d="M21.4 14.6a.7.7 0 0 0-.5-.2H8.5c-.3 0-.5.4-.2.6l2.4 2.4a.7.7 0 0 0 .5.2h12.4c.3 0 .5-.4.2-.6z"/></g>`,
@@ -49,18 +50,18 @@ const LOGOS = {
   USDC: `<circle cx="16" cy="16" r="16" fill="#2775ca"/><g fill="#fff"><path d="M20.4 18.3c0-2.3-1.4-3.1-4.1-3.4-2-.3-2.4-.8-2.4-1.7s.7-1.5 2-1.5c1.2 0 1.8.4 2.2 1.4.1.2.2.3.4.3h1c.2 0 .4-.2.4-.4v-.1a3.3 3.3 0 0 0-3-2.7V8.9c0-.2-.2-.4-.5-.5h-1c-.2 0-.4.2-.5.5v1.4c-2 .3-3.2 1.6-3.2 3.3 0 2.2 1.3 3 4.1 3.4 1.8.3 2.4.7 2.4 1.8s-.9 1.8-2.2 1.8c-1.7 0-2.3-.7-2.5-1.7-.1-.3-.3-.4-.5-.4h-1.1c-.2 0-.4.2-.4.4v.1c.3 1.6 1.3 2.7 3.4 3v1.5c0 .2.2.4.5.5h1c.2 0 .4-.2.5-.5V21c2-.4 3.3-1.7 3.3-3.6z"/><path d="M12.6 25a8.7 8.7 0 0 1 0-16.4c.3-.1.4-.3.4-.6v-.9c0-.2-.1-.4-.4-.5h-.1a10.4 10.4 0 0 0 0 19.8c.2.1.5 0 .5-.2v-1c0-.1-.1-.3-.4-.4zm6.8-18.5c-.2-.1-.5 0-.5.2v1c0 .2.2.4.4.5a8.7 8.7 0 0 1 0 16.4c-.3.1-.4.3-.4.6v.9c0 .2.1.4.4.5h.1a10.4 10.4 0 0 0 0-19.8z"/></g>`,
 };
 
-export const logo = (symbol) => `<svg viewBox="0 0 32 32">${LOGOS[symbol]}</svg>`;
+export const logo = (symbol: string): string => `<svg viewBox="0 0 32 32">${LOGOS[symbol] ?? ''}</svg>`;
 
-export const hasLogo = (symbol) => Object.hasOwn(LOGOS, symbol);
+export const hasLogo = (symbol: string): boolean => Object.hasOwn(LOGOS, symbol);
 
-export function colorFor(symbol) {
+export function colorFor(symbol: string): string {
   if (COLOR[symbol]) return COLOR[symbol];
   let hue = 0;
   for (const ch of symbol) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
   return `hsl(${hue} 50% 52%)`;
 }
 
-export const avatar = (symbol) =>
+export const avatar = (symbol: string): string =>
   `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="${colorFor(symbol)}"/><text x="16" y="20" text-anchor="middle" font-size="${
     symbol.length > 3 ? 9 : 11
   }" font-weight="700" fill="#fff" font-family="Inter Variable, sans-serif">${symbol.slice(0, 4)}</text></svg>`;

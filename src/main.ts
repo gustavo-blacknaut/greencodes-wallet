@@ -1,6 +1,6 @@
 import '@fontsource-variable/inter';
-import './polyfill.js';
+import './polyfill';
 import './style.css';
-import { start } from './app.js';
+import { start } from './app';
 
 start();

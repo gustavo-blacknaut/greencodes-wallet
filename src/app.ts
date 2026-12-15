@@ -3,17 +3,36 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import * as W from './wallet.js';
-import * as store from './store.js';
-import { POPULAR } from './catalog.js';
+import * as W from './wallet';
+import * as store from './store';
+import { POPULAR } from './catalog';
 import logoUrl from './assets/logo.png';
-import { I, logo, hasLogo, colorFor, avatar } from './icons.js';
-import { $, $$, esc, toast, modal, closeModal, isModalLocked, dialogHead, setBusy, passwordScore } from './ui.js';
+import { I, logo, hasLogo, colorFor, avatar, type IconName } from './icons';
+import { $, $$, esc, toast, modal, closeModal, isModalLocked, dialogHead, setBusy, passwordScore } from './ui';
 
 const P = store.prefs;
-const root = document.getElementById('app');
+const root = document.getElementById('app')!;
 
-const S = {
+type ViewName = 'portfolio' | 'send' | 'receive' | 'history' | 'settings';
+
+interface AppState {
+  acc: W.Accounts | null;
+  view: ViewName;
+  bal: Record<string, number | null>;
+  prices: W.PriceMap | null;
+  loading: boolean;
+  online: boolean;
+  activity: number;
+  sendId: string | null;
+  recvNet: W.NetId;
+  draft: { to: string; amount: string };
+  fee: number | null;
+  canRemember: boolean;
+  remembered: boolean;
+  autostart: boolean;
+}
+
+const S: AppState = {
   acc: null,
   view: 'portfolio',
   bal: {},
@@ -30,19 +49,20 @@ const S = {
   autostart: false,
 };
 
-const cleanText = (value, max) =>
+const cleanText = (value: unknown, max: number): string =>
   String(value ?? '').replace(/[^\p{L}\p{N} ._$()+-]/gu, '').trim().slice(0, max);
-const cleanImage = (url) =>
+
+const cleanImage = (url: unknown): string | null =>
   typeof url === 'string' && /^https:\/\/(coin-images|assets)\.coingecko\.com\/[\w\-./%]+$/.test(url) ? url : null;
 
-function toRef(a) {
+function toRef(a: W.AssetRef | W.Asset): W.AssetRef {
   if (a.native) return { net: a.net, native: true };
   const decimals = Number(a.decimals);
   return {
     net: a.net,
     symbol: cleanText(a.symbol, 12).toUpperCase() || 'TOKEN',
     name: cleanText(a.name, 40) || 'Token',
-    address: a.address,
+    address: a.address!,
     decimals: Number.isInteger(decimals) && decimals >= 0 && decimals <= 36 ? decimals : 0,
     cg: a.cg ? cleanText(a.cg, 80) : null,
     image: cleanImage(a.image),
@@ -50,16 +70,17 @@ function toRef(a) {
   };
 }
 
-const unique = (list) => [...new Map(list.map((a) => [a.id, a])).values()];
-const favoriteRefs = () => P.favorites || W.DEFAULT_FAVORITES;
-const favorites = () => favoriteRefs().map((r) => W.resolveAsset(toRef(r)));
+const unique = (list: W.Asset[]): W.Asset[] => [...new Map(list.map((a) => [a.id, a])).values()];
+const favoriteRefs = (): W.AssetRef[] => P.favorites || W.DEFAULT_FAVORITES;
+const favorites = (): W.Asset[] => favoriteRefs().map((r) => W.resolveAsset(toRef(r)));
 
-function trackedAssets() {
+function trackedAssets(): W.Asset[] {
   if (W.testMode) return W.TEST_ASSETS.map(W.resolveAsset);
-  return unique([...favorites(), ...Object.keys(W.NETS).map(W.nativeAsset)]);
+  const nets = Object.keys(W.NETS) as W.NetId[];
+  return unique([...favorites(), ...nets.map(W.nativeAsset)]);
 }
 
-function migrateFavorites() {
+function migrateFavorites(): void {
   if (!P.favorites || P.ethStables) return;
   const extra = W.DEFAULT_FAVORITES.filter((r) => r.net === 'eth' && !r.native);
   const ids = new Set(P.favorites.map((r) => W.resolveAsset(toRef(r)).id));
@@ -69,11 +90,11 @@ function migrateFavorites() {
 }
 migrateFavorites();
 
-const isFavorite = (a) => W.testMode || favorites().some((f) => f.id === a.id);
-const visibleAssets = () => trackedAssets().filter((a) => isFavorite(a) || (S.bal[a.id] || 0) > 0);
-const findAsset = (id) => trackedAssets().find((a) => a.id === id);
+const isFavorite = (a: W.Asset): boolean => W.testMode || favorites().some((f) => f.id === a.id);
+const visibleAssets = (): W.Asset[] => trackedAssets().filter((a) => isFavorite(a) || (S.bal[a.id] || 0) > 0);
+const findAsset = (id: string | null): W.Asset | undefined => trackedAssets().find((a) => a.id === id);
 
-function toggleFavorite(a) {
+function toggleFavorite(a: W.Asset): boolean {
   const refs = favoriteRefs().map(toRef);
   const id = W.resolveAsset(toRef(a)).id;
   const exists = refs.some((r) => W.resolveAsset(r).id === id);
@@ -82,43 +103,42 @@ function toggleFavorite(a) {
   return !exists;
 }
 
-const fiat = (v) =>
+const fiat = (v: number): string =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: P.cur.toUpperCase() }).format(v || 0);
-const num = (v, max = 6) => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: max }).format(v || 0);
-const pct = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`;
-const priceOf = (a) => (a.cg ? S.prices?.[a.cg]?.[P.cur] ?? null : null);
-const changeOf = (a) => (a.cg ? S.prices?.[a.cg]?.[`${P.cur}_24h_change`] ?? null : null);
-const valueOf = (a) => (S.bal[a.id] || 0) * (priceOf(a) || 0);
-const fixed = (v, decimals) => v.toFixed(Math.min(decimals, 9)).replace(/\.?0+$/, '') || '0';
-const netName = (net) => W.NETS[net]?.name || net;
+const num = (v: number, max = 6): string => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: max }).format(v || 0);
+const pct = (v: number): string => `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`;
+const priceOf = (a: W.Asset): number | null => (a.cg ? S.prices?.[a.cg]?.[P.cur] ?? null : null);
+const changeOf = (a: W.Asset): number | null => (a.cg ? S.prices?.[a.cg]?.[`${P.cur}_24h_change`] ?? null : null);
+const valueOf = (a: W.Asset): number => (S.bal[a.id] || 0) * (priceOf(a) || 0);
+const fixed = (v: number, decimals: number): string => v.toFixed(Math.min(decimals, 9)).replace(/\.?0+$/, '') || '0';
+const netName = (net: W.NetId): string => W.NETS[net]?.name || net;
 
-const chunk = (address) =>
-  address
-    .match(/.{1,4}/g)
-    .map((part, i, all) => `<span class="${i === 0 || i === all.length - 1 ? 'hl' : ''}">${part}</span>`)
+const chunk = (address: string): string =>
+  (address.match(/.{1,4}/g) || [address])
+    .map((part, i, all) => `<span class="${i === 0 || i === all.length - 1 ? 'hl' : ''}">${esc(part)}</span>`)
     .join('');
 
-function face(a) {
-  const official = a.native || ['tether', 'usd-coin'].includes(a.cg) || (W.testMode && a.symbol === 'USDC');
+function face(a: W.Asset): string {
+  const official = a.native || ['tether', 'usd-coin'].includes(a.cg || '') || (W.testMode && a.symbol === 'USDC');
   if (official && hasLogo(a.symbol)) return logo(a.symbol);
   if (a.image) return `<img src="${esc(a.image)}" alt="" loading="lazy">`;
   return avatar(esc(a.symbol));
 }
 
-const coin = (a, size = 36) =>
+const coin = (a: W.Asset, size = 36): string =>
   `<span class="coin" style="--s:${size}px">${face(a)}${
     a.native ? '' : `<span class="coin-net">${logo(W.NETS[a.net]?.symbol || 'SOL')}</span>`
   }</span>`;
 
-const seedGrid = (mnemonic) =>
+const seedGrid = (mnemonic: string): string =>
   `<ol class="seed-grid">${mnemonic
     .split(' ')
-    .map((w, i) => `<li><span>${String(i + 1).padStart(2, '0')}</span>${w}</li>`)
+    .map((w, i) => `<li><span>${String(i + 1).padStart(2, '0')}</span>${esc(w)}</li>`)
     .join('')}</ol>`;
 
-const brandHtml = () => `<div class="brand" title="GreenCodes Wallet"><img class="mark" src="${logoUrl}" alt="GreenCodes"></div>`;
+const brandHtml = (): string => `<div class="brand" title="GreenCodes Wallet"><img class="mark" src="${logoUrl}" alt="GreenCodes"></div>`;
 
-async function openLink(url) {
+async function openLink(url: string): Promise<void> {
   try {
     await openUrl(url);
   } catch {
@@ -129,7 +149,7 @@ async function openLink(url) {
 let clipperOpen = false;
 let copySeq = 0;
 
-function clipperAlert(expected, found) {
+function clipperAlert(expected: string, found: string): void {
   if (clipperOpen) return;
   clipperOpen = true;
   modal(
@@ -146,7 +166,7 @@ function clipperAlert(expected, found) {
   );
 }
 
-async function copyText(text, guarded = false) {
+async function copyText(text: string, guarded = false): Promise<void> {
   const seq = ++copySeq;
   try {
     await writeText(text);
@@ -165,7 +185,11 @@ async function copyText(text, guarded = false) {
   }
 }
 
-function confirmPassword(title, description, cta = 'Confirmar') {
+function confirmPassword(
+  title: string,
+  description: string,
+  cta = 'Confirmar',
+): Promise<{ mnemonic: string; password: string } | null> {
   return new Promise((resolve) => {
     let done = false;
     const dlg = modal(
@@ -180,10 +204,10 @@ function confirmPassword(title, description, cta = 'Confirmar') {
     const submit = async () => {
       if (submitting) return;
       submitting = true;
-      const btn = $('#cp-go', dlg);
+      const btn = $<HTMLButtonElement>('#cp-go', dlg);
       setBusy(btn, true);
       try {
-        const password = $('#cp-pw', dlg).value;
+        const password = $<HTMLInputElement>('#cp-pw', dlg)!.value;
         const mnemonic = await store.unlock(password);
         done = true;
         resolve({ mnemonic, password });
@@ -191,15 +215,15 @@ function confirmPassword(title, description, cta = 'Confirmar') {
       } catch (err) {
         submitting = false;
         setBusy(btn, false);
-        $('#cp-err', dlg).textContent = err.message;
+        $('#cp-err', dlg)!.textContent = err instanceof Error ? err.message : String(err);
       }
     };
-    $('#cp-go', dlg).onclick = submit;
-    $('#cp-pw', dlg).onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+    $('#cp-go', dlg)!.onclick = submit;
+    $<HTMLInputElement>('#cp-pw', dlg)!.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
   });
 }
 
-function splitLayout(content) {
+function splitLayout(content: string): void {
   root.innerHTML = `
   <div class="split">
     <section class="split-art">
@@ -219,7 +243,7 @@ function splitLayout(content) {
   </div>`;
 }
 
-function welcome() {
+function welcome(): void {
   store.setCaptureProtection(P.shield);
   splitLayout(`
     <div class="eyebrow">COMEÇAR</div>
@@ -230,12 +254,12 @@ function welcome() {
       <button class="choice" id="w-import">${I.down}<div><b>Importar palavras</b><span>12 ou 24 palavras de outra carteira</span></div></button>
       <button class="choice" id="w-backup">${I.save}<div><b>Importar arquivo de chaves</b><span>Arquivo .gcwallet salvo antes, protegido pela senha</span></div></button>
     </div>`);
-  $('#w-new').onclick = () => createView(W.newMnemonic());
-  $('#w-import').onclick = importView;
-  $('#w-backup').onclick = restoreView;
+  $('#w-new')!.onclick = () => createView(W.newMnemonic());
+  $('#w-import')!.onclick = importView;
+  $('#w-backup')!.onclick = restoreView;
 }
 
-function createView(mnemonic) {
+function createView(mnemonic: string): void {
   store.setCaptureProtection(true);
   splitLayout(`
     <button class="back" id="back">Voltar</button>
@@ -250,14 +274,16 @@ function createView(mnemonic) {
     </ul>
     <label class="check"><input type="checkbox" id="saved"><span>Anotei as 24 palavras em papel</span></label>
     <button class="btn pri wide" id="next" disabled>Continuar</button>`);
-  $('#back').onclick = welcome;
-  $('#reveal').onclick = () => $('#seed').classList.remove('blur');
-  $('#saved').onchange = (e) => { $('#next').disabled = !e.target.checked; };
-  $('#next').onclick = () => confirmView(mnemonic);
+  $('#back')!.onclick = welcome;
+  $('#reveal')!.onclick = () => $('#seed')!.classList.remove('blur');
+  $<HTMLInputElement>('#saved')!.onchange = (e) => {
+    $<HTMLButtonElement>('#next')!.disabled = !(e.target as HTMLInputElement).checked;
+  };
+  $('#next')!.onclick = () => confirmView(mnemonic);
 }
 
-function randomPositions(count) {
-  const picked = new Set();
+function randomPositions(count: number): number[] {
+  const picked = new Set<number>();
   const buf = new Uint32Array(1);
   while (picked.size < count) {
     crypto.getRandomValues(buf);
@@ -266,7 +292,7 @@ function randomPositions(count) {
   return [...picked].sort((a, b) => a - b);
 }
 
-function confirmView(mnemonic) {
+function confirmView(mnemonic: string): void {
   const words = mnemonic.split(' ');
   const positions = randomPositions(3);
   splitLayout(`
@@ -279,31 +305,33 @@ function confirmView(mnemonic) {
       .join('')}
     <div class="err" id="err"></div>
     <button class="btn pri wide" id="next">Confirmar</button>`);
-  $('#back').onclick = () => createView(mnemonic);
-  $('input').focus();
-  $('#next').onclick = () => {
-    const ok = $$('[data-pos]').every((el) => el.value.trim().toLowerCase() === words[Number(el.dataset.pos)]);
+  $('#back')!.onclick = () => createView(mnemonic);
+  $<HTMLInputElement>('input')?.focus();
+  $('#next')!.onclick = () => {
+    const ok = $$<HTMLInputElement>('[data-pos]').every((el) => el.value.trim().toLowerCase() === words[Number(el.dataset.pos)]);
     if (!ok) {
-      $('#err').textContent = 'Alguma palavra não confere. Verifique sua anotação.';
+      $('#err')!.textContent = 'Alguma palavra não confere. Verifique sua anotação.';
       return;
     }
     passwordView(mnemonic, 'PASSO 3 DE 3');
   };
 }
 
-function bindMeter(input, meter) {
-  input.addEventListener('input', () => { meter.dataset.score = input.value ? passwordScore(input.value) : 0; });
+function bindMeter(input: HTMLInputElement, meter: HTMLElement): void {
+  input.addEventListener('input', () => {
+    meter.dataset.score = String(input.value ? passwordScore(input.value) : 0);
+  });
 }
 
-function rememberBox() {
+function rememberBox(): string {
   return S.canRemember
     ? `<label class="check"><input type="checkbox" id="rem"><span>Abrir sem senha neste computador
         <small>Protegido pelo Windows. Outro usuário ou outro PC não consegue abrir.</small></span></label>`
     : '';
 }
 
-async function applyRemember(mnemonic, wanted) {
-  if (wanted) {
+async function applyRemember(mnemonic: string | null, wanted: boolean): Promise<void> {
+  if (wanted && mnemonic) {
     await store.rememberSet(mnemonic);
     P.lockMin = 0;
     store.savePrefs();
@@ -313,7 +341,7 @@ async function applyRemember(mnemonic, wanted) {
   S.remembered = wanted;
 }
 
-function passwordView(mnemonic, step) {
+function passwordView(mnemonic: string, step: string): void {
   store.setCaptureProtection(P.shield);
   splitLayout(`
     <div class="eyebrow">${step}</div>
@@ -325,46 +353,52 @@ function passwordView(mnemonic, step) {
     ${rememberBox()}
     <div class="err" id="err"></div>
     <button class="btn pri wide" id="go">Criar carteira</button>`);
-  bindMeter($('#p1'), $('#meter'));
-  $('#p1').focus();
+  const p1El = $<HTMLInputElement>('#p1')!;
+  const p2El = $<HTMLInputElement>('#p2')!;
+  bindMeter(p1El, $('#meter')!);
+  p1El.focus();
   let submitting = false;
   const submit = async () => {
     if (submitting) return;
-    const p1 = $('#p1').value;
-    if (p1.length < 8) return void ($('#err').textContent = 'Use pelo menos 8 caracteres.');
-    if (p1 !== $('#p2').value) return void ($('#err').textContent = 'As senhas não conferem.');
+    const p1 = p1El.value;
+    if (p1.length < 8) return void ($('#err')!.textContent = 'Use pelo menos 8 caracteres.');
+    if (p1 !== p2El.value) return void ($('#err')!.textContent = 'As senhas não conferem.');
     submitting = true;
-    setBusy($('#go'), true, 'Criptografando');
+    const btn = $<HTMLButtonElement>('#go');
+    setBusy(btn, true, 'Criptografando');
     try {
       await store.createVault(mnemonic, p1);
-      await applyRemember(mnemonic, !!$('#rem')?.checked);
+      await applyRemember(mnemonic, !!$<HTMLInputElement>('#rem')?.checked);
       enter(mnemonic);
       offerKeyFile();
     } catch (err) {
       submitting = false;
-      setBusy($('#go'), false);
-      $('#err').textContent = err.message || String(err);
+      setBusy(btn, false);
+      $('#err')!.textContent = err instanceof Error ? err.message : String(err);
     }
   };
-  $('#go').onclick = submit;
-  $('#p2').onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+  $('#go')!.onclick = submit;
+  p2El.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
 }
 
-function offerKeyFile() {
+function offerKeyFile(): void {
   const dlg = modal(`${dialogHead('Salvar arquivo de chaves', 'RECOMENDADO')}
     <p class="muted">Gera um arquivo .gcwallet criptografado com a sua senha. Guarde num pendrive ou fora deste PC. Para restaurar, use "Importar arquivo de chaves" na tela inicial.</p>
     <div class="dialog-foot"><button class="btn ghost" id="k-later">Depois</button><button class="btn pri" id="k-save">${I.save}Salvar arquivo</button></div>`);
-  $('#k-later', dlg).onclick = closeModal;
-  $('#k-save', dlg).onclick = async () => {
+  $('#k-later', dlg)!.onclick = closeModal;
+  $('#k-save', dlg)!.onclick = async () => {
     try {
-      if (await store.exportVault()) { closeModal(); toast('Arquivo de chaves salvo', 'ok'); }
+      if (await store.exportVault()) {
+        closeModal();
+        toast('Arquivo de chaves salvo', 'ok');
+      }
     } catch (err) {
-      toast(err.message || String(err), 'bad');
+      toast(err instanceof Error ? err.message : String(err), 'bad');
     }
   };
 }
 
-function importView() {
+function importView(): void {
   splitLayout(`
     <button class="back" id="back">Voltar</button>
     <div class="eyebrow">IMPORTAR</div>
@@ -374,28 +408,29 @@ function importView() {
     <div class="hint" id="count">0 palavras</div>
     <div class="err" id="err"></div>
     <button class="btn pri wide" id="next">Continuar</button>`);
-  $('#back').onclick = () => (store.hasVault() ? unlockView() : welcome());
-  $('#words').focus();
-  $('#words').oninput = () => {
-    const n = W.normalize($('#words').value).split(' ').filter(Boolean).length;
-    $('#count').textContent = `${n} ${n === 1 ? 'palavra' : 'palavras'}`;
+  $('#back')!.onclick = () => (store.hasVault() ? unlockView() : welcome());
+  const words = $<HTMLTextAreaElement>('#words')!;
+  words.focus();
+  words.oninput = () => {
+    const n = W.normalize(words.value).split(' ').filter(Boolean).length;
+    $('#count')!.textContent = `${n} ${n === 1 ? 'palavra' : 'palavras'}`;
   };
-  $('#next').onclick = () => {
-    const mnemonic = W.normalize($('#words').value);
+  $('#next')!.onclick = () => {
+    const mnemonic = W.normalize(words.value);
     if (!W.isValidMnemonic(mnemonic)) {
-      $('#err').textContent = 'Palavras inválidas. Confira a ortografia e a ordem.';
+      $('#err')!.textContent = 'Palavras inválidas. Confira a ortografia e a ordem.';
       return;
     }
     passwordView(mnemonic, 'QUASE LÁ');
   };
 }
 
-async function restoreView() {
-  let backup;
+async function restoreView(): Promise<void> {
+  let backup: store.VaultData | null;
   try {
     backup = await store.readBackup();
   } catch (err) {
-    toast(err.message || String(err), 'bad');
+    toast(err instanceof Error ? err.message : String(err), 'bad');
     return;
   }
   if (!backup) return;
@@ -408,28 +443,30 @@ async function restoreView() {
     ${rememberBox()}
     <div class="err" id="err"></div>
     <button class="btn pri wide" id="go">Restaurar</button>`);
-  $('#back').onclick = () => (store.hasVault() ? unlockView() : welcome());
-  $('#pw').focus();
+  $('#back')!.onclick = () => (store.hasVault() ? unlockView() : welcome());
+  const pw = $<HTMLInputElement>('#pw')!;
+  pw.focus();
   let submitting = false;
   const submit = async () => {
     if (submitting) return;
     submitting = true;
-    setBusy($('#go'), true, 'Verificando');
+    const btn = $<HTMLButtonElement>('#go');
+    setBusy(btn, true, 'Verificando');
     try {
-      const mnemonic = await store.restoreBackup(backup, $('#pw').value);
-      await applyRemember(mnemonic, !!$('#rem')?.checked);
+      const mnemonic = await store.restoreBackup(backup, pw.value);
+      await applyRemember(mnemonic, !!$<HTMLInputElement>('#rem')?.checked);
       enter(mnemonic);
     } catch (err) {
       submitting = false;
-      setBusy($('#go'), false);
-      $('#err').textContent = err.message;
+      setBusy(btn, false);
+      $('#err')!.textContent = err instanceof Error ? err.message : String(err);
     }
   };
-  $('#go').onclick = submit;
-  $('#pw').onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+  $('#go')!.onclick = submit;
+  pw.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
 }
 
-function unlockView() {
+function unlockView(): void {
   store.setCaptureProtection(P.shield);
   splitLayout(`
     <div class="eyebrow">CARTEIRA BLOQUEADA</div>
@@ -439,33 +476,35 @@ function unlockView() {
     <div class="err" id="err"></div>
     <button class="btn pri wide" id="go">Desbloquear</button>
     <button class="link" id="forgot">Esqueci a senha</button>`);
-  $('#pw').focus();
+  const pw = $<HTMLInputElement>('#pw')!;
+  pw.focus();
   let submitting = false;
   const submit = async () => {
     if (submitting) return;
     submitting = true;
-    setBusy($('#go'), true, 'Abrindo');
+    const btn = $<HTMLButtonElement>('#go');
+    setBusy(btn, true, 'Abrindo');
     try {
-      enter(await store.unlock($('#pw').value));
+      enter(await store.unlock(pw.value));
     } catch (err) {
       submitting = false;
-      setBusy($('#go'), false);
-      $('#err').textContent = err.message;
-      $('#pw').select();
+      setBusy(btn, false);
+      $('#err')!.textContent = err instanceof Error ? err.message : String(err);
+      pw.select();
     }
   };
-  $('#go').onclick = submit;
-  $('#pw').onkeydown = (e) => { if (e.key === 'Enter') submit(); };
-  $('#forgot').onclick = () => {
+  $('#go')!.onclick = submit;
+  pw.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+  $('#forgot')!.onclick = () => {
     const dlg = modal(`${dialogHead('Esqueceu a senha?', 'RECUPERAÇÃO')}
       <p class="muted">A senha não pode ser recuperada. Restaure a carteira com as palavras de recuperação ou com um backup .gcwallet e defina uma senha nova.</p>
       <div class="dialog-foot"><button class="btn ghost" id="f-backup">${I.save}Usar backup</button><button class="btn pri" id="f-words">Usar palavras</button></div>`);
-    $('#f-words', dlg).onclick = () => { closeModal(); importView(); };
-    $('#f-backup', dlg).onclick = () => { closeModal(); restoreView(); };
+    $('#f-words', dlg)!.onclick = () => { closeModal(); importView(); };
+    $('#f-backup', dlg)!.onclick = () => { closeModal(); restoreView(); };
   };
 }
 
-function enter(mnemonic) {
+function enter(mnemonic: string): void {
   S.acc = W.deriveAccounts(mnemonic);
   S.view = 'portfolio';
   S.activity = Date.now();
@@ -475,7 +514,7 @@ function enter(mnemonic) {
   refresh({ force: true });
 }
 
-function lock() {
+function lock(): void {
   refreshSeq++;
   S.loading = false;
   S.acc = null;
@@ -485,7 +524,7 @@ function lock() {
   unlockView();
 }
 
-const NAV = [
+const NAV: [ViewName, string, IconName][] = [
   ['portfolio', 'Portfólio', 'grid'],
   ['send', 'Enviar', 'up'],
   ['receive', 'Receber', 'down'],
@@ -493,10 +532,10 @@ const NAV = [
   ['settings', 'Configurações', 'gear'],
 ];
 
-const statusHtml = () =>
+const statusHtml = (): string =>
   `<div class="net-status ${S.online ? 'ok' : 'off'}"><i></i>${S.online ? 'Conectado' : 'Sem conexão'}</div>`;
 
-function render() {
+function render(): void {
   if (!S.acc) return;
   root.innerHTML = `
   <div class="shell">
@@ -519,19 +558,19 @@ function render() {
     <div id="status" class="status-corner">${statusHtml()}</div>
     <main class="content" id="content"></main>
   </div>`;
-  $$('[data-view]').forEach((b) => { b.onclick = () => go(b.dataset.view); });
-  $('#lock').onclick = lock;
+  $$('[data-view]').forEach((b) => { b.onclick = () => go(b.dataset.view as ViewName); });
+  $('#lock')!.onclick = lock;
   VIEWS[S.view]();
 }
 
-function go(view) {
+function go(view: ViewName): void {
   S.view = view;
   render();
 }
 
 let refreshSeq = 0;
 
-async function refresh({ force = false } = {}) {
+async function refresh({ force = false } = {}): Promise<void> {
   if (!S.acc || (S.loading && !force)) return;
   const seq = ++refreshSeq;
   const acc = S.acc;
@@ -541,7 +580,7 @@ async function refresh({ force = false } = {}) {
   if (S.view === 'portfolio') render();
   let ok = 0;
   let prices = S.prices;
-  const nextBal = {};
+  const nextBal: Record<string, number | null> = {};
   await Promise.allSettled([
     W.getPrices(assets.map((a) => a.cg)).then((p) => { prices = p; ok++; }),
     ...assets.map((a) =>
@@ -557,11 +596,11 @@ async function refresh({ force = false } = {}) {
   Object.assign(S.bal, nextBal);
   S.online = ok > 0;
   if (S.view === 'portfolio') render();
-  else if ($('.side-card') && !W.testMode) $('.side-card b').textContent = fiat(trackedAssets().reduce((sum, a) => sum + valueOf(a), 0));
-  if (S.view !== 'portfolio' && $('#status')) $('#status').innerHTML = statusHtml();
+  else if ($('.side-card') && !W.testMode) $('.side-card b')!.textContent = fiat(trackedAssets().reduce((sum, a) => sum + valueOf(a), 0));
+  if (S.view !== 'portfolio' && $('#status')) $('#status')!.innerHTML = statusHtml();
 }
 
-function testBanner() {
+function testBanner(): string {
   if (!W.testMode) return '';
   return `
   <div class="test-banner">
@@ -572,32 +611,40 @@ function testBanner() {
   </div>`;
 }
 
-function bindTestBanner() {
-  if (!W.testMode) return;
-  $('#airdrop').onclick = async () => {
-    setBusy($('#airdrop'), true, 'Pedindo');
-    try {
-      await W.airdrop(S.acc);
-      toast('1 SOL de teste recebido', 'ok');
-      refresh();
-    } catch (err) {
-      setBusy($('#airdrop'), false);
-      const dlg = modal(`${dialogHead('Faucet indisponível', 'MODO DE TESTE')}
-        <p class="muted">${esc(err.message)}</p>
-        <p class="muted">No site, cole seu endereço Solana e escolha <b>Devnet</b>.</p>
-        <div class="dialog-foot"><button class="btn ghost" id="cp-addr">${I.copy}Copiar endereço</button><button class="btn pri" id="open-faucet">${I.ext}Abrir faucet</button></div>`);
-      $('#cp-addr', dlg).onclick = () => copyText(S.acc.addr.sol);
-      $('#open-faucet', dlg).onclick = () => openLink('https://faucet.solana.com');
-    }
-  };
-  $('#usdc-faucet').onclick = () => {
-    copyText(S.acc.addr.sol);
-    openLink('https://faucet.circle.com');
-    toast('Endereço copiado. No site, escolha Solana Devnet.', 'ok');
-  };
+function bindTestBanner(): void {
+  if (!W.testMode || !S.acc) return;
+  const acc = S.acc;
+  const airdropBtn = $<HTMLButtonElement>('#airdrop');
+  if (airdropBtn) {
+    airdropBtn.onclick = async () => {
+      setBusy(airdropBtn, true, 'Pedindo');
+      try {
+        await W.airdrop(acc);
+        toast('1 SOL de teste recebido', 'ok');
+        refresh({ force: true });
+      } catch (err) {
+        setBusy(airdropBtn, false);
+        const msg = err instanceof Error ? err.message : String(err);
+        const dlg = modal(`${dialogHead('Faucet indisponível', 'MODO DE TESTE')}
+          <p class="muted">${esc(msg)}</p>
+          <p class="muted">No site, cole seu endereço Solana e escolha <b>Devnet</b>.</p>
+          <div class="dialog-foot"><button class="btn ghost" id="cp-addr">${I.copy}Copiar endereço</button><button class="btn pri" id="open-faucet">${I.ext}Abrir faucet</button></div>`);
+        $('#cp-addr', dlg)!.onclick = () => copyText(acc.addr.sol);
+        $('#open-faucet', dlg)!.onclick = () => openLink('https://faucet.solana.com');
+      }
+    };
+  }
+  const faucetBtn = $('#usdc-faucet');
+  if (faucetBtn) {
+    faucetBtn.onclick = () => {
+      copyText(acc.addr.sol);
+      openLink('https://faucet.circle.com');
+      toast('Endereço copiado. No site, escolha Solana Devnet.', 'ok');
+    };
+  }
 }
 
-function rowHtml(a) {
+function rowHtml(a: W.Asset): string {
   const b = S.bal[a.id];
   const p = priceOf(a);
   const c = changeOf(a);
@@ -617,7 +664,7 @@ function rowHtml(a) {
   </button>`;
 }
 
-function portfolioView() {
+function portfolioView(): void {
   const assets = visibleAssets();
   const tracked = trackedAssets();
   const total = tracked.reduce((sum, a) => sum + valueOf(a), 0);
@@ -642,7 +689,7 @@ function portfolioView() {
       ? `${pct(delta)} <span>nas últimas 24h</span>`
       : '<span>Saldo consolidado de todas as redes</span>';
 
-  $('#content').innerHTML = `
+  $('#content')!.innerHTML = `
   ${testBanner()}
   <header class="page-head">
     <div>
@@ -681,9 +728,9 @@ function portfolioView() {
     ${rows.map(rowHtml).join('') || '<div class="empty">Nenhum ativo para mostrar. Use "Adicionar ativo" para escolher suas moedas.</div>'}
   </section>`;
 
-  $('#refresh').onclick = () => refresh({ force: true });
-  $('#hide').onchange = (e) => {
-    P.hideZero = e.target.checked;
+  $('#refresh')!.onclick = () => refresh({ force: true });
+  $<HTMLInputElement>('#hide')!.onchange = (e) => {
+    P.hideZero = (e.target as HTMLInputElement).checked;
     store.savePrefs();
     portfolioView();
   };
@@ -691,7 +738,9 @@ function portfolioView() {
   bindTestBanner();
 }
 
-function assetModal(a) {
+function assetModal(a: W.Asset): void {
+  if (!S.acc) return;
+  const acc = S.acc;
   const b = S.bal[a.id];
   const p = priceOf(a);
   const fav = isFavorite(a);
@@ -720,78 +769,84 @@ function assetModal(a) {
     render();
     if (added) refresh();
   });
-  $('#a-exp', dlg).onclick = () => openLink(W.NETS[a.net].addrUrl(W.addressFor(S.acc, a.net)));
-  $('#a-recv', dlg).onclick = () => { closeModal(); S.recvNet = a.net; go('receive'); };
-  $('#a-send', dlg).onclick = () => { closeModal(); S.sendId = a.id; S.fee = null; go('send'); };
+  $('#a-exp', dlg)!.onclick = () => {
+    const netCfg = W.NETS[a.net];
+    if (netCfg) openLink(netCfg.addrUrl(W.addressFor(acc, a.net)));
+  };
+  $('#a-recv', dlg)!.onclick = () => { closeModal(); S.recvNet = a.net; go('receive'); };
+  $('#a-send', dlg)!.onclick = () => { closeModal(); S.sendId = a.id; S.fee = null; go('send'); };
 }
 
-function catalogAssets() {
-  const natives = Object.keys(W.NETS).map((net) => ({ net, native: true }));
+function catalogAssets(): W.Asset[] {
+  const natives: W.AssetRef[] = (Object.keys(W.NETS) as W.NetId[]).map((net) => ({ net, native: true }));
   return [...natives, ...POPULAR].map((r) => W.resolveAsset(toRef(r)));
 }
 
-function addAssetModal() {
+function addAssetModal(): void {
   const dlg = modal(
     `${dialogHead('Adicionar ativo', 'FAVORITOS')}
     <div class="search">${I.search}<input id="q" placeholder="Nome, símbolo ou endereço do contrato" autocomplete="off" spellcheck="false"></div>
     <div class="asset-list" id="list"></div>`,
     { size: 'md', onClose: () => { render(); refresh(); } },
   );
-  const list = $('#list', dlg);
-  const input = $('#q', dlg);
-  let rows = [];
+  const list = $('#list', dlg)!;
+  const input = $<HTMLInputElement>('#q', dlg)!;
+  let rows: W.Asset[] = [];
   let seq = 0;
-  let timer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const rowHtml = (a, i) => `
+  const pickRowHtml = (a: W.Asset, i: number): string => `
     <button class="pick-row" data-i="${i}">${coin(a, 32)}
       <span class="grow"><b>${esc(a.symbol)}</b><small>${esc(a.name)} · ${netName(a.net)}${a.unverified ? ' · <em class="tag">NÃO VERIFICADO</em>' : ''}</small></span>
       <span class="star${isFavorite(a) ? ' on' : ''}">${I.star}</span></button>`;
 
-  const section = (title, assets) => {
+  const section = (title: string, assets: W.Asset[]): string => {
     if (!assets.length) return '';
     const start = rows.length;
     rows.push(...assets);
-    return `<div class="list-title">${title}</div>${assets.map((a, j) => rowHtml(a, start + j)).join('')}`;
+    return `<div class="list-title">${title}</div>${assets.map((a, j) => pickRowHtml(a, start + j)).join('')}`;
   };
 
-  const draw = (html) => {
+  const draw = (html: string): void => {
     list.innerHTML = html || '<div class="list-empty">Nada encontrado.</div>';
   };
 
   list.addEventListener('click', async (e) => {
-    const row = e.target.closest('[data-i]');
+    const target = e.target as Element | null;
+    const row = target?.closest<HTMLElement>('[data-i]');
     if (row) {
       const a = rows[Number(row.dataset.i)];
       const added = toggleFavorite(a);
       $$('[data-i]', list)
         .filter((x) => rows[Number(x.dataset.i)]?.id === a.id)
-        .forEach((x) => $('.star', x).classList.toggle('on', added));
+        .forEach((x) => $('.star', x)?.classList.toggle('on', added));
       toast(added ? `${a.symbol} · ${netName(a.net)} adicionado` : `${a.symbol} removido`, 'ok');
       return;
     }
-    const coinRow = e.target.closest('[data-coin]');
+    const coinRow = target?.closest<HTMLElement>('[data-coin]');
     if (!coinRow || coinRow.dataset.loading) return;
     coinRow.dataset.loading = '1';
     const id = seq;
     coinRow.innerHTML = '<span class="spinner"></span><span class="grow dim">Carregando redes…</span>';
     try {
-      const assets = (await W.coinAssets(coinRow.dataset.coin)).map((r) => W.resolveAsset(toRef(r)));
+      const assets = (await W.coinAssets(coinRow.dataset.coin!)).map((r) => W.resolveAsset(toRef(r)));
       if (id !== seq) return;
       const start = rows.length;
       rows.push(...assets);
       coinRow.outerHTML = assets.length
-        ? assets.map((a, j) => rowHtml(a, start + j)).join('')
+        ? assets.map((a, j) => pickRowHtml(a, start + j)).join('')
         : '<div class="list-empty">Esta moeda não existe nas redes suportadas.</div>';
     } catch (err) {
-      coinRow.innerHTML = `<span class="grow bad small">${esc(err.message)}</span>`;
+      const msg = err instanceof Error ? err.message : String(err);
+      coinRow.innerHTML = `<span class="grow bad small">${esc(msg)}</span>`;
       delete coinRow.dataset.loading;
     }
   });
 
-  const matches = (a, q) => a.symbol.toLowerCase().includes(q) || a.name.toLowerCase().includes(q);
+  const matches = (a: W.Asset, q: string): boolean =>
+    a.symbol.toLowerCase().includes(q) || a.name.toLowerCase().includes(q);
 
-  const update = () => {
+  const update = (): void => {
     clearTimeout(timer);
     const query = input.value.trim();
     const q = query.toLowerCase();
@@ -806,7 +861,7 @@ function addAssetModal() {
       list.innerHTML = '<div class="list-empty"><span class="spinner"></span> Procurando o contrato…</div>';
       timer = setTimeout(async () => {
         const found = (await Promise.allSettled(nets.map((net) => W.tokenByContract(net, query))))
-          .filter((r) => r.status === 'fulfilled')
+          .filter((r): r is PromiseFulfilledResult<W.TokenRef> => r.status === 'fulfilled')
           .map((r) => W.resolveAsset(toRef(r.value)));
         if (id !== seq) return;
         rows = [];
@@ -835,7 +890,8 @@ function addAssetModal() {
         rows = rows.slice(0, local.length);
         draw(base + (coinRows ? `<div class="list-title">COINGECKO</div>${coinRows}` : ''));
       } catch (err) {
-        if (id === seq) draw(base + `<div class="list-empty bad">${esc(err.message)}</div>`);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (id === seq) draw(base + `<div class="list-empty bad">${esc(msg)}</div>`);
       }
     }, 450);
   };
@@ -844,44 +900,46 @@ function addAssetModal() {
   update();
 }
 
-function pickAsset() {
+function pickAsset(): void {
   const dlg = modal(
     `${dialogHead('Escolher ativo')}
     <div class="search">${I.search}<input id="pq" placeholder="Filtrar" autocomplete="off" spellcheck="false"></div>
     <div class="asset-list" id="plist"></div>`,
     { size: 'md' },
   );
-  const draw = () => {
-    const q = $('#pq', dlg).value.trim().toLowerCase();
+  const draw = (): void => {
+    const q = $<HTMLInputElement>('#pq', dlg)!.value.trim().toLowerCase();
     const assets = visibleAssets().filter((a) => !q || a.symbol.toLowerCase().includes(q) || a.name.toLowerCase().includes(q));
-    $('#plist', dlg).innerHTML = assets
+    $('#plist', dlg)!.innerHTML = assets
       .map((a) => `<button class="pick-row${a.id === S.sendId ? ' on' : ''}" data-id="${esc(a.id)}">${coin(a, 32)}
         <span class="grow"><b>${esc(a.symbol)}</b><small>${esc(a.name)} · ${netName(a.net)}</small></span>
         <span class="num">${num(S.bal[a.id] || 0)}</span></button>`)
       .join('') || '<div class="list-empty">Nada encontrado.</div>';
     $$('[data-id]', dlg).forEach((b) => {
       b.onclick = () => {
-        S.sendId = b.dataset.id;
+        S.sendId = b.dataset.id || null;
         S.fee = null;
         closeModal();
         render();
       };
     });
   };
-  $('#pq', dlg).oninput = draw;
+  $<HTMLInputElement>('#pq', dlg)!.oninput = draw;
   draw();
 }
 
-function sendView() {
+function sendView(): void {
+  if (!S.acc) return;
+  const acc = S.acc;
   const a = findAsset(S.sendId) || visibleAssets()[0] || W.nativeAsset('sol');
   S.sendId = a.id;
-  const n = W.NETS[a.net];
+  const n = W.NETS[a.net]!;
   const native = W.nativeAsset(a.net);
   const available = S.bal[a.id] || 0;
   const nativeBal = S.bal[native.id] || 0;
   const needsGas = !a.native && nativeBal === 0;
 
-  $('#content').innerHTML = `
+  $('#content')!.innerHTML = `
   ${testBanner()}
   <header class="page-head"><div><div class="eyebrow">ENVIAR</div><h2 class="title">Transferir ${esc(a.symbol)}</h2></div></header>
   <div class="cols">
@@ -920,19 +978,19 @@ function sendView() {
   </div>`;
 
   bindTestBanner();
-  const to = $('#to');
-  const amount = $('#amount');
-  const amountText = () => amount.value.trim().replace(',', '.');
+  const to = $<HTMLInputElement>('#to')!;
+  const amount = $<HTMLInputElement>('#amount')!;
+  const amountText = (): string => amount.value.trim().replace(',', '.');
 
-  const update = () => {
+  const update = (): void => {
     S.draft.to = to.value;
     S.draft.amount = amount.value;
     const v = Number(amountText());
     const p = priceOf(a);
-    $('#amount-hint').textContent = v > 0 && p ? `≈ ${fiat(v * p)}` : '';
-    $('#sum-amount').textContent = v > 0 ? `${num(v, 9)} ${a.symbol}` : '—';
+    $('#amount-hint')!.textContent = v > 0 && p ? `≈ ${fiat(v * p)}` : '';
+    $('#sum-amount')!.textContent = v > 0 ? `${num(v, 9)} ${a.symbol}` : '—';
     const t = to.value.trim();
-    $('#to-hint').innerHTML = !t
+    $('#to-hint')!.innerHTML = !t
       ? ''
       : !W.validAddress(a.net, t)
         ? `<span class="bad">Endereço inválido para ${n.name}</span>`
@@ -941,29 +999,31 @@ function sendView() {
           : '<span class="warn">Endereço novo. Confira com atenção.</span>';
   };
 
-  let feeTimer;
+  let feeTimer: ReturnType<typeof setTimeout> | undefined;
   let feeSeq = 0;
-  const updateFee = () => {
+  const updateFee = (): void => {
     clearTimeout(feeTimer);
     const fSeq = ++feeSeq;
     const t = to.value.trim();
     if (!W.validAddress(a.net, t)) {
       S.fee = null;
-      $('#sum-fee').textContent = '—';
+      $('#sum-fee')!.textContent = '—';
       return;
     }
-    $('#sum-fee').innerHTML = '<span class="skel"></span>';
+    $('#sum-fee')!.innerHTML = '<span class="skel"></span>';
     feeTimer = setTimeout(async () => {
       try {
         const fee = await W.estimateFee(a, t);
         if (fSeq !== feeSeq || S.view !== 'send' || S.sendId !== a.id) return;
         S.fee = fee;
         const p = priceOf(native);
-        if ($('#sum-fee')) $('#sum-fee').textContent = `${num(S.fee, 8)} ${n.symbol}${p ? ` (${fiat(S.fee * p)})` : ''}`;
+        const sumFee = $('#sum-fee');
+        if (sumFee) sumFee.textContent = `${num(S.fee, 8)} ${n.symbol}${p ? ` (${fiat(S.fee * p)})` : ''}`;
       } catch {
         if (fSeq !== feeSeq || S.view !== 'send' || S.sendId !== a.id) return;
         S.fee = null;
-        if ($('#sum-fee')) $('#sum-fee').textContent = 'indisponível';
+        const sumFee = $('#sum-fee');
+        if (sumFee) sumFee.textContent = 'indisponível';
       }
     }, 350);
   };
@@ -973,19 +1033,19 @@ function sendView() {
   update();
   updateFee();
 
-  $('#pick').onclick = pickAsset;
-  $('#paste').onclick = async () => {
+  $('#pick')!.onclick = pickAsset;
+  $('#paste')!.onclick = async () => {
     const text = (await readText().catch(() => '')).trim();
-    if (!text) return toast('Área de transferência vazia', 'bad');
+    if (!text) return void toast('Área de transferência vazia', 'bad');
     to.value = text;
     update();
     updateFee();
   };
-  $('#max').onclick = async () => {
+  $('#max')!.onclick = async () => {
     let max = available;
     if (a.native) {
       try {
-        max = Math.max(0, available - (await W.estimateFee(a, W.addressFor(S.acc, a.net))) * 1.5);
+        max = Math.max(0, available - (await W.estimateFee(a, W.addressFor(acc, a.net))) * 1.5);
       } catch {
         max = Math.max(0, available * 0.99);
       }
@@ -994,23 +1054,24 @@ function sendView() {
     update();
   };
 
-  $('#review').onclick = async () => {
-    const err = (msg) => { $('#err').textContent = msg; };
+  $('#review')!.onclick = async () => {
+    const err = (msg: string): void => { $('#err')!.textContent = msg; };
     const t = to.value.trim();
     const v = amountText();
     err('');
     if (!W.validAddress(a.net, t)) return err(`Endereço inválido para a rede ${n.name}.`);
-    if (!W.testMode && W.sameAddress(a.net, t, W.addressFor(S.acc, a.net))) return err('Este é o seu próprio endereço.');
+    if (!W.testMode && W.sameAddress(a.net, t, W.addressFor(acc, a.net))) return err('Este é o seu próprio endereço.');
     if (!/^\d*\.?\d+$/.test(v) || Number(v) <= 0) return err('Informe uma quantidade válida.');
     if ((v.split('.')[1] || '').length > a.decimals) return err(`Use no máximo ${a.decimals} casas decimais.`);
     if (Number(v) > available) return err('Saldo insuficiente.');
-    setBusy($('#review'), true, 'Calculando taxa');
+    const reviewBtn = $<HTMLButtonElement>('#review');
+    setBusy(reviewBtn, true, 'Calculando taxa');
     try {
       S.fee = await W.estimateFee(a, t);
     } catch {
       S.fee = null;
     }
-    setBusy($('#review'), false);
+    setBusy(reviewBtn, false);
     if (S.fee != null) {
       if (a.native && Number(v) + S.fee > available) return err('O saldo não cobre valor e taxa. Use MAX.');
       if (!a.native && S.fee > nativeBal) {
@@ -1021,12 +1082,14 @@ function sendView() {
   };
 }
 
-function resultModal(html) {
+function resultModal(html: string): HTMLElement {
   return modal(html, { size: 'md', onClose: () => { if (S.acc && S.view === 'send') render(); } });
 }
 
-function reviewModal(a, to, amountText) {
-  const n = W.NETS[a.net];
+function reviewModal(a: W.Asset, to: string, amountText: string): void {
+  if (!S.acc) return;
+  const acc = S.acc;
+  const n = W.NETS[a.net]!;
   const v = Number(amountText);
   const p = priceOf(a);
   const feePrice = priceOf(W.nativeAsset(a.net));
@@ -1053,13 +1116,14 @@ function reviewModal(a, to, amountText) {
     if (submitting) return;
     submitting = true;
     if (P.askOnSend) {
-      setBusy($('#confirm', dlg), true, 'Verificando');
+      const confirmBtn = $<HTMLButtonElement>('#confirm', dlg);
+      setBusy(confirmBtn, true, 'Verificando');
       try {
-        await store.unlock($('#pw', dlg).value);
+        await store.unlock($<HTMLInputElement>('#pw', dlg)!.value);
       } catch (err) {
         submitting = false;
-        setBusy($('#confirm', dlg), false);
-        $('#err', dlg).textContent = err.message;
+        setBusy(confirmBtn, false);
+        $('#err', dlg)!.textContent = err instanceof Error ? err.message : String(err);
         return;
       }
     }
@@ -1069,7 +1133,7 @@ function reviewModal(a, to, amountText) {
       { size: 'md', locked: true },
     );
     try {
-      const hash = await W.send(a, to, amountText, S.acc);
+      const hash = await W.send(a, to, amountText, acc);
       store.rememberAddress(a.net, to);
       store.addHistory({
         net: a.net,
@@ -1085,28 +1149,33 @@ function reviewModal(a, to, amountText) {
       });
       S.draft = { to: '', amount: '' };
       const done = resultModal(`<div class="result"><span class="result-icon ok">${I.check}</span><h3>Enviado</h3>
-        <p class="muted">${num(v, 9)} ${esc(a.symbol)} para ${to.slice(0, 6)}…${to.slice(-6)}</p>
+        <p class="muted">${num(v, 9)} ${esc(a.symbol)} para ${esc(to.slice(0, 6))}…${esc(to.slice(-6))}</p>
         <div class="dialog-foot center"><button class="btn ghost" id="tx">${I.ext}Ver transação</button><button class="btn pri" data-close>Concluir</button></div></div>`);
-      $('#tx', done).onclick = () => openLink(n.txUrl(hash));
-      setTimeout(refresh, 2500);
+      $('#tx', done)!.onclick = () => openLink(n.txUrl(hash));
+      setTimeout(() => refresh({ force: true }), 2500);
     } catch (err) {
+      const msg = (err as { shortMessage?: string; message?: string })?.shortMessage || (err instanceof Error ? err.message : String(err));
       const fail = resultModal(`<div class="result"><span class="result-icon bad">${I.x}</span><h3>Não foi possível enviar</h3>
-        <p class="muted">${esc(err.shortMessage || err.message || err)}</p>
+        <p class="muted">${esc(msg)}</p>
         <div class="dialog-foot center"><button class="btn pri" id="retry">Tentar novamente</button></div></div>`);
-      $('#retry', fail).onclick = () => closeModal();
+      $('#retry', fail)!.onclick = () => closeModal();
     }
   };
 
-  $('#confirm', dlg).onclick = submit;
-  $('#pw', dlg)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  $('#confirm', dlg)!.onclick = submit;
+  $<HTMLInputElement>('#pw', dlg)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
 }
 
-function historyView() {
+function historyView(): void {
+  if (!S.acc) return;
+  const acc = S.acc;
   const list = store.history().filter((h) => !!h.test === W.testMode && W.NETS[h.net]);
-  const when = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const money = (v, cur) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: (cur || P.cur).toUpperCase() }).format(v);
+  const when = (t: number): string =>
+    new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const money = (v: number, cur?: store.FiatCurrency): string =>
+    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: (cur || P.cur).toUpperCase() }).format(v);
   const fees = list.reduce((sum, h) => sum + (h.feeFiat && h.cur === P.cur ? h.feeFiat : 0), 0);
-  $('#content').innerHTML = `
+  $('#content')!.innerHTML = `
   ${testBanner()}
   <header class="page-head">
     <div>
@@ -1134,18 +1203,26 @@ function historyView() {
   <section class="panel explorers">
     <div class="eyebrow">HISTÓRICO COMPLETO, COM RECEBIMENTOS</div>
     <p class="muted">Tudo que entrou e saiu de cada rede fica registrado no explorador público.</p>
-    <div class="row-btns wrap">${Object.keys(W.NETS).map((k) => `<button class="btn sec sm" data-exp="${k}">${I.ext}${W.NETS[k].name}</button>`).join('')}</div>
+    <div class="row-btns wrap">${(Object.keys(W.NETS) as W.NetId[]).map((k) => `<button class="btn sec sm" data-exp="${k}">${I.ext}${W.NETS[k]!.name}</button>`).join('')}</div>
   </section>`;
   bindTestBanner();
-  $$('[data-tx]').forEach((b) => { const h = list[Number(b.dataset.tx)]; b.onclick = () => openLink(W.NETS[h.net].txUrl(h.hash)); });
-  $$('[data-exp]').forEach((b) => { b.onclick = () => openLink(W.NETS[b.dataset.exp].addrUrl(W.addressFor(S.acc, b.dataset.exp))); });
+  $$('[data-tx]').forEach((b) => {
+    const h = list[Number(b.dataset.tx)];
+    b.onclick = () => openLink(W.NETS[h.net]!.txUrl(h.hash));
+  });
+  $$('[data-exp]').forEach((b) => {
+    const net = b.dataset.exp as W.NetId;
+    b.onclick = () => openLink(W.NETS[net]!.addrUrl(W.addressFor(acc, net)));
+  });
 }
 
-async function receiveView() {
+async function receiveView(): Promise<void> {
+  if (!S.acc) return;
+  const acc = S.acc;
   if (!W.NETS[S.recvNet]) S.recvNet = 'sol';
   const net = S.recvNet;
-  const n = W.NETS[net];
-  const address = W.addressFor(S.acc, net);
+  const n = W.NETS[net]!;
+  const address = W.addressFor(acc, net);
   const qr = await QRCode.toDataURL(address, {
     margin: 0,
     width: 520,
@@ -1155,10 +1232,10 @@ async function receiveView() {
   if (S.view !== 'receive' || S.recvNet !== net || !$('#content')) return;
   const accepted = visibleAssets().filter((a) => a.net === net);
 
-  $('#content').innerHTML = `
+  $('#content')!.innerHTML = `
   ${testBanner()}
   <header class="page-head"><div><div class="eyebrow">RECEBER</div><h2 class="title">Seu endereço ${n.name}</h2></div></header>
-  <div class="tabs">${Object.entries(W.NETS)
+  <div class="tabs">${(Object.entries(W.NETS) as [W.NetId, W.NetworkConfig][])
     .map(([id, x]) => `<button class="tab${id === net ? ' on' : ''}" data-net="${id}">${logo(x.symbol)}${x.name}</button>`)
     .join('')}</div>
   <section class="panel receive">
@@ -1185,22 +1262,24 @@ async function receiveView() {
   bindTestBanner();
   $$('[data-net]').forEach((b) => {
     b.onclick = () => {
-      S.recvNet = b.dataset.net;
+      S.recvNet = b.dataset.net as W.NetId;
       receiveView();
     };
   });
-  $('#copy').onclick = () => copyText(address, true);
-  $('#explorer').onclick = () => openLink(n.addrUrl(address));
+  $('#copy')!.onclick = () => copyText(address, true);
+  $('#explorer')!.onclick = () => openLink(n.addrUrl(address));
 }
 
-const setRow = (title, desc, control) =>
+const setRow = (title: string, desc: string, control: string): string =>
   `<div class="set-row"><div class="set-text"><b>${title}</b><small>${desc}</small></div><div class="set-ctl">${control}</div></div>`;
 
-const toggle = (id, on) => `<input type="checkbox" class="switch" data-pref="${id}" ${on ? 'checked' : ''}>`;
+const toggle = (id: string, on: boolean): string =>
+  `<input type="checkbox" class="switch" data-pref="${id}" ${on ? 'checked' : ''}>`;
 
-function settingsView() {
-  const lockOptions = [[5, '5 minutos'], [15, '15 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Nunca']];
-  $('#content').innerHTML = `
+function settingsView(): void {
+  if (!S.acc) return;
+  const lockOptions: [number, string][] = [[5, '5 minutos'], [15, '15 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Nunca']];
+  $('#content')!.innerHTML = `
   <header class="page-head"><div><div class="eyebrow">CONFIGURAÇÕES</div><h2 class="title">Segurança e preferências</h2></div></header>
   <div class="settings">
     <section class="group">
@@ -1226,7 +1305,7 @@ function settingsView() {
     <section class="group">
       <div class="eyebrow">PREFERÊNCIAS</div>
       ${setRow('Iniciar com o Windows', 'Abre minimizado na bandeja. Fechar a janela mantém a GreenCodes Wallet rodando em segundo plano.', toggle('autostart', S.autostart))}
-      ${setRow('Moeda de exibição', 'Usada no saldo total e nas cotações.', `<div class="seg">${[['brl', 'BRL'], ['usd', 'USD']]
+      ${setRow('Moeda de exibição', 'Usada no saldo total e nas cotações.', `<div class="seg">${([['brl', 'BRL'], ['usd', 'USD']] as [store.FiatCurrency, string][])
         .map(([v, l]) => `<button data-cur="${v}" class="${P.cur === v ? 'on' : ''}">${l}</button>`)
         .join('')}</div>`)}
     </section>
@@ -1243,27 +1322,29 @@ function settingsView() {
     </section>
   </div>`;
 
-  $$('[data-pref]').forEach((el) => { el.onchange = () => changePref(el.dataset.pref, el.checked); });
-  $('#lockMin').onchange = (e) => {
-    P.lockMin = Number(e.target.value);
+  $$<HTMLInputElement>('[data-pref]').forEach((el) => {
+    el.onchange = () => changePref(el.dataset.pref!, el.checked);
+  });
+  $<HTMLSelectElement>('#lockMin')!.onchange = (e) => {
+    P.lockMin = Number((e.target as HTMLSelectElement).value);
     store.savePrefs();
     toast('Bloqueio automático atualizado', 'ok');
   };
   $$('[data-cur]').forEach((b) => {
     b.onclick = () => {
-      P.cur = b.dataset.cur;
+      P.cur = b.dataset.cur as store.FiatCurrency;
       store.savePrefs();
       render();
     };
   });
-  $('#s-seed').onclick = revealSeed;
-  $('#s-backup').onclick = exportBackup;
-  $('#s-import').onclick = restoreView;
-  $('#s-pass').onclick = changePasswordModal;
-  $('#s-wipe').onclick = wipeModal;
+  $('#s-seed')!.onclick = revealSeed;
+  $('#s-backup')!.onclick = exportBackup;
+  $('#s-import')!.onclick = restoreView;
+  $('#s-pass')!.onclick = changePasswordModal;
+  $('#s-wipe')!.onclick = wipeModal;
 }
 
-async function changePref(key, value) {
+async function changePref(key: string, value: boolean): Promise<void> {
   if (key === 'testMode') {
     P.testMode = value;
     store.savePrefs();
@@ -1293,26 +1374,31 @@ async function changePref(key, value) {
   if (key === 'remember') {
     if (value) {
       const ok = await confirmPassword('Abrir sem senha', 'Confirme a senha para salvar o acesso neste computador.', 'Ativar');
-      if (!ok) return settingsView();
+      if (!ok) return void settingsView();
       await applyRemember(ok.mnemonic, true);
       toast('Acesso sem senha ativado', 'ok');
     } else {
       await applyRemember(null, false);
       toast('Acesso sem senha desativado', 'ok');
     }
-    return settingsView();
+    return void settingsView();
   }
   if (key === 'askOnSend' && !value) {
     const ok = await confirmPassword('Envios sem senha', 'Confirme a senha para permitir envios sem confirmação.', 'Desativar');
-    if (!ok) return settingsView();
+    if (!ok) return void settingsView();
   }
-  P[key] = value;
+  if (key === 'askOnSend') P.askOnSend = value;
+  else if (key === 'shield') {
+    P.shield = value;
+    store.setCaptureProtection(value);
+  } else if (key === 'clipGuard') {
+    P.clipGuard = value;
+  }
   store.savePrefs();
-  if (key === 'shield') store.setCaptureProtection(value);
   toast('Preferência salva', 'ok');
 }
 
-async function revealSeed() {
+async function revealSeed(): Promise<void> {
   const ok = await confirmPassword('Palavras de recuperação', 'Confirme a senha para exibir as palavras.', 'Mostrar');
   if (!ok) return;
   store.setCaptureProtection(true);
@@ -1325,17 +1411,17 @@ async function revealSeed() {
   );
 }
 
-async function exportBackup() {
+async function exportBackup(): Promise<void> {
   const ok = await confirmPassword('Backup criptografado', 'O backup usa a mesma senha da carteira. Confirme para continuar.', 'Exportar');
   if (!ok) return;
   try {
     if (await store.exportVault()) toast('Backup salvo', 'ok');
   } catch (err) {
-    toast(err.message || String(err), 'bad');
+    toast(err instanceof Error ? err.message : String(err), 'bad');
   }
 }
 
-function changePasswordModal() {
+function changePasswordModal(): void {
   const dlg = modal(`${dialogHead('Alterar senha', 'SEGURANÇA')}
     <div class="field"><label>Senha atual</label><input type="password" id="c0" autocomplete="current-password"></div>
     <div class="field"><label>Nova senha</label><input type="password" id="c1" autocomplete="new-password">
@@ -1343,37 +1429,43 @@ function changePasswordModal() {
     <div class="field"><label>Confirmar nova senha</label><input type="password" id="c2" autocomplete="new-password"></div>
     <div class="err" id="c-err"></div>
     <div class="dialog-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn pri" id="c-go">Salvar</button></div>`);
-  bindMeter($('#c1', dlg), $('#c-meter', dlg));
+  const c0 = $<HTMLInputElement>('#c0', dlg)!;
+  const c1 = $<HTMLInputElement>('#c1', dlg)!;
+  const c2 = $<HTMLInputElement>('#c2', dlg)!;
+  bindMeter(c1, $('#c-meter', dlg)!);
   let submitting = false;
   const submit = async () => {
     if (submitting) return;
-    const e = $('#c-err', dlg);
-    const next = $('#c1', dlg).value;
+    const e = $('#c-err', dlg)!;
+    const next = c1.value;
     if (next.length < 8) return void (e.textContent = 'Use pelo menos 8 caracteres.');
-    if (next !== $('#c2', dlg).value) return void (e.textContent = 'As senhas não conferem.');
+    if (next !== c2.value) return void (e.textContent = 'As senhas não conferem.');
     submitting = true;
-    setBusy($('#c-go', dlg), true);
+    const btn = $<HTMLButtonElement>('#c-go', dlg);
+    setBusy(btn, true);
     try {
-      await store.changePassword($('#c0', dlg).value, next);
+      await store.changePassword(c0.value, next);
       closeModal();
       toast('Senha alterada', 'ok');
     } catch (err) {
       submitting = false;
-      setBusy($('#c-go', dlg), false);
-      e.textContent = err.message;
+      setBusy(btn, false);
+      e.textContent = err instanceof Error ? err.message : String(err);
     }
   };
-  $('#c-go', dlg).onclick = submit;
-  $('#c2', dlg).onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+  $('#c-go', dlg)!.onclick = submit;
+  c2.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
 }
 
-function wipeModal() {
+function wipeModal(): void {
   const dlg = modal(`${dialogHead('Apagar carteira', 'ZONA DE PERIGO')}
     <div class="danger-box">${I.alert}<div>A carteira será removida deste computador. <b>Sem as palavras de recuperação ou um backup, os fundos ficam inacessíveis.</b></div></div>
     <div class="field"><label>Digite APAGAR para confirmar</label><input id="w-cf" autocomplete="off"></div>
     <div class="dialog-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn danger" id="w-go" disabled>Apagar definitivamente</button></div>`);
-  $('#w-cf', dlg).oninput = (e) => { $('#w-go', dlg).disabled = e.target.value.trim() !== 'APAGAR'; };
-  $('#w-go', dlg).onclick = async () => {
+  $<HTMLInputElement>('#w-cf', dlg)!.oninput = (e) => {
+    $<HTMLButtonElement>('#w-go', dlg)!.disabled = (e.target as HTMLInputElement).value.trim() !== 'APAGAR';
+  };
+  $('#w-go', dlg)!.onclick = async () => {
     await store.wipe();
     refreshSeq++;
     S.loading = false;
@@ -1386,7 +1478,7 @@ function wipeModal() {
   };
 }
 
-const VIEWS = {
+const VIEWS: Record<ViewName, () => void> = {
   portfolio: portfolioView,
   send: sendView,
   receive: receiveView,
@@ -1395,18 +1487,18 @@ const VIEWS = {
 };
 
 root.addEventListener('click', (e) => {
-  const target = e.target.closest('[data-go], [data-asset], [data-copy]');
+  const target = (e.target as Element | null)?.closest<HTMLElement>('[data-go], [data-asset], [data-copy]');
   if (!target) return;
-  if (target.dataset.go) go(target.dataset.go);
+  if (target.dataset.go) go(target.dataset.go as ViewName);
   else if (target.dataset.asset) {
     const a = findAsset(target.dataset.asset);
     if (a) assetModal(a);
   } else if (target.dataset.copy) copyText(target.dataset.copy, true);
 });
 
-export async function start() {
+export async function start(): Promise<void> {
   document.addEventListener('contextmenu', (e) => {
-    if (!e.target.closest('input, textarea')) e.preventDefault();
+    if (!(e.target as Element | null)?.closest('input, textarea')) e.preventDefault();
   });
   for (const type of ['pointerdown', 'keydown', 'wheel']) {
     document.addEventListener(type, () => { S.activity = Date.now(); }, { passive: true });
@@ -1423,7 +1515,7 @@ export async function start() {
 
   const [canRemember, autostart] = await Promise.all([
     store.rememberSupported(),
-    invoke('autostart_get').catch(() => false),
+    invoke<boolean>('autostart_get').catch(() => false),
     store.init(),
   ]);
   S.canRemember = canRemember;

@@ -1,14 +1,26 @@
-import { I } from './icons.js';
+import { I } from './icons';
 
-export const $ = (selector, root = document) => root.querySelector(selector);
-export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+export const $ = <T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T | null =>
+  root.querySelector<T>(selector);
 
-const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ENTITIES[c]);
+export const $$ = <T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T[] =>
+  [...root.querySelectorAll<T>(selector)];
 
-let toastTimer;
+const ENTITIES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
 
-export function toast(message, kind = 'info') {
+export const esc = (value: unknown): string => String(value).replace(/[&<>"']/g, (c) => ENTITIES[c]);
+
+export type ToastKind = 'info' | 'ok' | 'bad';
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function toast(message: string, kind: ToastKind = 'info'): void {
   let el = $('#toast');
   if (!el) {
     el = document.createElement('div');
@@ -21,9 +33,21 @@ export function toast(message, kind = 'info') {
   toastTimer = setTimeout(() => el.classList.add('out'), 2600);
 }
 
-let current = null;
+export interface ModalOptions {
+  size?: string;
+  locked?: boolean;
+  onClose?: () => void;
+}
 
-export function modal(html, { size = '', locked = false, onClose } = {}) {
+interface ModalState {
+  overlay: HTMLDivElement;
+  locked: boolean;
+  onClose?: () => void;
+}
+
+let current: ModalState | null = null;
+
+export function modal(html: string, { size = '', locked = false, onClose }: ModalOptions = {}): HTMLElement {
   closeModal();
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
@@ -32,15 +56,16 @@ export function modal(html, { size = '', locked = false, onClose } = {}) {
     if (e.target === overlay && !current?.locked) closeModal();
   });
   overlay.addEventListener('click', (e) => {
-    if (e.target.closest('[data-close]')) closeModal();
+    const target = e.target as Element | null;
+    if (target?.closest('[data-close]')) closeModal();
   });
   document.body.append(overlay);
   current = { overlay, locked, onClose };
-  $('input, textarea', overlay)?.focus();
-  return $('.dialog', overlay);
+  $<HTMLInputElement | HTMLTextAreaElement>('input, textarea', overlay)?.focus();
+  return $('.dialog', overlay)!;
 }
 
-export function closeModal() {
+export function closeModal(): void {
   if (!current) return;
   const { overlay, onClose } = current;
   current = null;
@@ -48,19 +73,19 @@ export function closeModal() {
   onClose?.();
 }
 
-export const isModalLocked = () => !!current?.locked;
+export const isModalLocked = (): boolean => !!current?.locked;
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && current && !current.locked) closeModal();
 });
 
-export const dialogHead = (title, eyebrow = '') => `
+export const dialogHead = (title: string, eyebrow = ''): string => `
   <div class="dialog-head">
     <div>${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ''}<h3>${title}</h3></div>
     <button class="icon-btn" data-close aria-label="Fechar">${I.x}</button>
   </div>`;
 
-export function setBusy(button, busy, label) {
+export function setBusy(button: HTMLButtonElement | null, busy: boolean, label?: string): void {
   if (!button) return;
   if (busy) {
     button.dataset.label = button.innerHTML;
@@ -72,7 +97,7 @@ export function setBusy(button, busy, label) {
   }
 }
 
-export function passwordScore(value) {
+export function passwordScore(value: string): number {
   let score = 0;
   if (value.length >= 8) score++;
   if (value.length >= 12) score++;
