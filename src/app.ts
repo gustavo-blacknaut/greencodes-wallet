@@ -9,8 +9,11 @@ import { POPULAR } from './catalog';
 import logoUrl from './assets/logo.png';
 import { I, logo, hasLogo, colorFor, avatar, type IconName } from './icons';
 import { $, $$, esc, toast, modal, closeModal, isModalLocked, dialogHead, setBusy, passwordScore } from './ui';
+import { t as tr, localeFor, type I18nKey, type LangPref } from './i18n';
 
 const P = store.prefs;
+const t = (key: I18nKey, vars?: Record<string, string>): string => tr(P.lang, key, vars);
+const locale = (): string => localeFor(P.lang);
 const root = document.getElementById('app')!;
 
 type ViewName = 'portfolio' | 'send' | 'receive' | 'history' | 'settings';
@@ -104,8 +107,8 @@ function toggleFavorite(a: W.Asset): boolean {
 }
 
 const fiat = (v: number): string =>
-  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: P.cur.toUpperCase() }).format(v || 0);
-const num = (v: number, max = 6): string => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: max }).format(v || 0);
+  new Intl.NumberFormat(locale(), { style: 'currency', currency: P.cur.toUpperCase() }).format(v || 0);
+const num = (v: number, max = 6): string => new Intl.NumberFormat(locale(), { maximumFractionDigits: max }).format(v || 0);
 const pct = (v: number): string => `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`;
 const priceOf = (a: W.Asset): number | null => (a.cg ? S.prices?.[a.cg]?.[P.cur] ?? null : null);
 const changeOf = (a: W.Asset): number | null => (a.cg ? S.prices?.[a.cg]?.[`${P.cur}_24h_change`] ?? null : null);
@@ -230,13 +233,13 @@ function splitLayout(content: string): void {
       ${brandHtml()}
       <div class="art-body">
         <div class="eyebrow">GREENCODES LABS</div>
-        <h1 class="display">SUAS CHAVES.<br>SEU DINHEIRO.</h1>
-        <p class="lead">Carteira autocustodial para Bitcoin, Litecoin, Solana, Ethereum, BNB Chain e Polygon. As chaves nunca saem deste computador.</p>
+        <h1 class="display">${t('split.title')}</h1>
+        <p class="lead">${t('split.lead')}</p>
       </div>
       <dl class="facts">
-        <div><dt>AES-256</dt><dd>seed criptografada</dd></div>
-        <div><dt>DPAPI</dt><dd>presa ao seu Windows</dd></div>
-        <div><dt>6 redes</dt><dd>uma só seed</dd></div>
+        <div><dt>AES-256</dt><dd>${t('split.fact.aes')}</dd></div>
+        <div><dt>DPAPI</dt><dd>${t('split.fact.dpapi')}</dd></div>
+        <div><dt>${t('split.fact.nets')}</dt><dd>${t('split.fact.seed')}</dd></div>
       </dl>
     </section>
     <section class="split-form"><div class="form-box fade">${content}</div></section>
@@ -246,13 +249,13 @@ function splitLayout(content: string): void {
 function welcome(): void {
   store.setCaptureProtection(P.shield);
   splitLayout(`
-    <div class="eyebrow">COMEÇAR</div>
-    <h2>Configure sua carteira</h2>
-    <p class="muted">Crie uma carteira nova ou restaure uma que você já tem.</p>
+    <div class="eyebrow">${t('welcome.eyebrow')}</div>
+    <h2>${t('welcome.title')}</h2>
+    <p class="muted">${t('welcome.desc')}</p>
     <div class="choice-list">
-      <button class="choice" id="w-new">${I.key}<div><b>Criar carteira nova</b><span>Gera 24 palavras de recuperação</span></div></button>
-      <button class="choice" id="w-import">${I.down}<div><b>Importar palavras</b><span>12 ou 24 palavras de outra carteira</span></div></button>
-      <button class="choice" id="w-backup">${I.save}<div><b>Importar arquivo de chaves</b><span>Arquivo .gcwallet salvo antes, protegido pela senha</span></div></button>
+      <button class="choice" id="w-new">${I.key}<div><b>${t('welcome.new')}</b><span>${t('welcome.new.desc')}</span></div></button>
+      <button class="choice" id="w-import">${I.down}<div><b>${t('welcome.import')}</b><span>${t('welcome.import.desc')}</span></div></button>
+      <button class="choice" id="w-backup">${I.save}<div><b>${t('welcome.backup')}</b><span>${t('welcome.backup.desc')}</span></div></button>
     </div>`);
   $('#w-new')!.onclick = () => createView(W.newMnemonic());
   $('#w-import')!.onclick = importView;
@@ -469,13 +472,13 @@ async function restoreView(): Promise<void> {
 function unlockView(): void {
   store.setCaptureProtection(P.shield);
   splitLayout(`
-    <div class="eyebrow">CARTEIRA BLOQUEADA</div>
-    <h2>Bem-vindo de volta</h2>
-    <p class="muted">Digite sua senha para desbloquear.</p>
-    <div class="field"><label>Senha</label><input type="password" id="pw" autocomplete="current-password"></div>
+    <div class="eyebrow">${t('unlock.eyebrow')}</div>
+    <h2>${t('unlock.title')}</h2>
+    <p class="muted">${t('unlock.desc')}</p>
+    <div class="field"><label>${t('unlock.password')}</label><input type="password" id="pw" autocomplete="current-password"></div>
     <div class="err" id="err"></div>
-    <button class="btn pri wide" id="go">Desbloquear</button>
-    <button class="link" id="forgot">Esqueci a senha</button>`);
+    <button class="btn pri wide" id="go">${t('unlock.btn')}</button>
+    <button class="link" id="forgot">${t('unlock.forgot')}</button>`);
   const pw = $<HTMLInputElement>('#pw')!;
   pw.focus();
   let submitting = false;
@@ -524,16 +527,16 @@ function lock(): void {
   unlockView();
 }
 
-const NAV: [ViewName, string, IconName][] = [
-  ['portfolio', 'Portfólio', 'grid'],
-  ['send', 'Enviar', 'up'],
-  ['receive', 'Receber', 'down'],
-  ['history', 'Histórico', 'clock'],
-  ['settings', 'Configurações', 'gear'],
+const NAV: [ViewName, I18nKey, IconName][] = [
+  ['portfolio', 'nav.portfolio', 'grid'],
+  ['send', 'nav.send', 'up'],
+  ['receive', 'nav.receive', 'down'],
+  ['history', 'nav.history', 'clock'],
+  ['settings', 'nav.settings', 'gear'],
 ];
 
 const statusHtml = (): string =>
-  `<div class="net-status ${S.online ? 'ok' : 'off'}"><i></i>${S.online ? 'Conectado' : 'Sem conexão'}</div>`;
+  `<div class="net-status ${S.online ? 'ok' : 'off'}"><i></i>${t(S.online ? 'status.online' : 'status.offline')}</div>`;
 
 function render(): void {
   if (!S.acc) return;
@@ -542,16 +545,16 @@ function render(): void {
     <aside class="sidebar">
       <div class="side-top">${brandHtml()}<div class="side-name">GreenCodes <em>Wallet</em></div></div>
       <button class="side-card${W.testMode ? ' test' : ''}" data-view="portfolio">
-        <small>${W.testMode ? 'MODO DE TESTE' : 'SALDO TOTAL'}</small>
+        <small>${t(W.testMode ? 'side.test' : 'side.total')}</small>
         <b>${W.testMode ? 'Solana Devnet' : S.prices ? fiat(trackedAssets().reduce((sum, a) => sum + valueOf(a), 0)) : '—'}</b>
       </button>
-      <div class="nav-label">MENU</div>
+      <div class="nav-label">${t('side.menu')}</div>
       <nav class="nav">${NAV.map(
-        ([id, label, icon]) =>
-          `<button class="nav-item${S.view === id ? ' on' : ''}" data-view="${id}">${I[icon]}<span>${label}</span></button>`,
+        ([id, key, icon]) =>
+          `<button class="nav-item${S.view === id ? ' on' : ''}" data-view="${id}">${I[icon]}<span>${t(key)}</span></button>`,
       ).join('')}</nav>
       <div class="sidebar-foot">
-        <button class="nav-item" id="lock">${I.lock}<span>Bloquear</span></button>
+        <button class="nav-item" id="lock">${I.lock}<span>${t('nav.lock')}</span></button>
         <div class="made-by">GreenCodes Labs · v1.3</div>
       </div>
     </aside>
@@ -652,12 +655,12 @@ function rowHtml(a: W.Asset): string {
     b === undefined
       ? '<span class="skel"></span>'
       : b === null
-        ? '<span class="dim">indisponível</span>'
+        ? `<span class="dim">${t('portfolio.unavailable')}</span>`
         : `${num(b)} <small>${esc(a.symbol)}</small>`;
   return `
   <button class="tr" data-asset="${esc(a.id)}">
     <span class="asset">${coin(a)}<span><b>${esc(a.name)}</b><small>${esc(a.symbol)} · ${netName(a.net)}</small></span></span>
-    <span>${W.testMode ? '<span class="dim">sem valor</span>' : p == null ? '—' : fiat(p)}</span>
+    <span>${W.testMode ? `<span class="dim">${t('portfolio.noValue')}</span>` : p == null ? '—' : fiat(p)}</span>
     <span class="${c == null ? 'dim' : c >= 0 ? 'up' : 'down'}">${c == null ? '—' : pct(c)}</span>
     <span>${balance}</span>
     <span>${W.testMode ? '—' : fiat(valueOf(a))}</span>
@@ -684,23 +687,23 @@ function portfolioView(): void {
       ? fiat(total)
       : '<span class="skel xl"></span>';
   const sub = W.testMode
-    ? '<span>Saldo da rede de testes</span>'
+    ? `<span>${t('portfolio.sub.test')}</span>`
     : S.prices && total > 0
-      ? `${pct(delta)} <span>nas últimas 24h</span>`
-      : '<span>Saldo consolidado de todas as redes</span>';
+      ? `${pct(delta)} <span>${t('portfolio.sub.24h')}</span>`
+      : `<span>${t('portfolio.sub.default')}</span>`;
 
   $('#content')!.innerHTML = `
   ${testBanner()}
   <header class="page-head">
     <div>
-      <div class="eyebrow">PORTFÓLIO</div>
+      <div class="eyebrow">${t('portfolio.eyebrow')}</div>
       <div class="total">${headline}</div>
       <div class="delta ${delta >= 0 ? 'up' : 'down'}">${sub}</div>
     </div>
     <div class="head-actions">
-      <button class="btn ghost icon-only${S.loading ? ' spinning' : ''}" id="refresh" title="Atualizar">${I.refresh}</button>
-      <button class="btn sec" data-go="receive">${I.down}Receber</button>
-      <button class="btn pri" data-go="send">${I.up}Enviar</button>
+      <button class="btn ghost icon-only${S.loading ? ' spinning' : ''}" id="refresh" title="${t('portfolio.refresh')}">${I.refresh}</button>
+      <button class="btn sec" data-go="receive">${I.down}${t('portfolio.receive')}</button>
+      <button class="btn pri" data-go="send">${I.up}${t('portfolio.send')}</button>
     </div>
   </header>
   ${W.testMode ? '' : `
@@ -718,14 +721,14 @@ function portfolioView(): void {
     .join('')}</div>`}
   <section class="table">
     <div class="table-bar">
-      <div class="eyebrow">${W.testMode ? 'ATIVOS DE TESTE' : 'SEUS ATIVOS'}</div>
+      <div class="eyebrow">${t(W.testMode ? 'portfolio.assets.test' : 'portfolio.assets')}</div>
       <div class="bar-actions">
-        <label class="switch-line"><span>Ocultar zerados</span><input type="checkbox" class="switch" id="hide" ${P.hideZero ? 'checked' : ''}></label>
-        ${W.testMode ? '' : `<button class="btn sec sm" id="add-asset">${I.plus}Adicionar ativo</button>`}
+        <label class="switch-line"><span>${t('portfolio.hideZero')}</span><input type="checkbox" class="switch" id="hide" ${P.hideZero ? 'checked' : ''}></label>
+        ${W.testMode ? '' : `<button class="btn sec sm" id="add-asset">${I.plus}${t('portfolio.addAsset')}</button>`}
       </div>
     </div>
-    <div class="tr th"><span>Ativo</span><span>Preço</span><span>24h</span><span>Saldo</span><span>Valor</span></div>
-    ${rows.map(rowHtml).join('') || '<div class="empty">Nenhum ativo para mostrar. Use "Adicionar ativo" para escolher suas moedas.</div>'}
+    <div class="tr th"><span>${t('portfolio.col.asset')}</span><span>${t('portfolio.col.price')}</span><span>${t('portfolio.col.24h')}</span><span>${t('portfolio.col.balance')}</span><span>${t('portfolio.col.value')}</span></div>
+    ${rows.map(rowHtml).join('') || `<div class="empty">${t('portfolio.empty')}</div>`}
   </section>`;
 
   $('#refresh')!.onclick = () => refresh({ force: true });
@@ -941,39 +944,39 @@ function sendView(): void {
 
   $('#content')!.innerHTML = `
   ${testBanner()}
-  <header class="page-head"><div><div class="eyebrow">ENVIAR</div><h2 class="title">Transferir ${esc(a.symbol)}</h2></div></header>
+  <header class="page-head"><div><div class="eyebrow">${t('send.eyebrow')}</div><h2 class="title">${t('send.title', { symbol: esc(a.symbol) })}</h2></div></header>
   <div class="cols">
     <section class="panel">
-      <div class="field"><label>Ativo</label>
+      <div class="field"><label>${t('send.asset')}</label>
         <button class="picker" id="pick">${coin(a, 32)}
           <span class="grow"><b>${esc(a.symbol)}</b><small>${esc(a.name)} · ${n.name}</small></span>
-          <span class="picker-bal"><b>${num(available)}</b><small>disponível</small></span>${I.chev}</button></div>
-      <div class="field"><label>Endereço de destino</label>
+          <span class="picker-bal"><b>${num(available)}</b><small>${t('send.available')}</small></span>${I.chev}</button></div>
+      <div class="field"><label>${t('send.to')}</label>
         <div class="input-wrap"><input id="to" class="mono" spellcheck="false" autocomplete="off"
           placeholder="${n.kind === 'sol' ? 'Endereço Solana' : n.kind === 'utxo' ? `Endereço ${n.name}` : 'Endereço 0x…'}" value="${esc(S.draft.to)}">
-          <button class="mini" id="paste">Colar</button></div>
+          <button class="mini" id="paste">${t('send.paste')}</button></div>
         <div class="hint" id="to-hint"></div></div>
-      <div class="field"><label>Quantidade</label>
+      <div class="field"><label>${t('send.amount')}</label>
         <div class="input-wrap"><input id="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${esc(S.draft.amount)}">
           <span class="suffix">${esc(a.symbol)}</span><button class="mini" id="max">MAX</button></div>
         <div class="hint" id="amount-hint"></div></div>
       <div class="err" id="err"></div>
-      <button class="btn pri wide" id="review">Revisar envio</button>
+      <button class="btn pri wide" id="review">${t('send.review')}</button>
     </section>
     <aside class="panel">
-      <div class="eyebrow">RESUMO</div>
+      <div class="eyebrow">${t('send.summary')}</div>
       <dl class="kv">
-        <div><dt>Rede</dt><dd>${n.name}</dd></div>
-        <div><dt>Disponível</dt><dd>${num(available, 9)} ${esc(a.symbol)}</dd></div>
-        <div><dt>Você envia</dt><dd id="sum-amount">—</dd></div>
-        <div><dt>Taxa da rede</dt><dd id="sum-fee">—</dd></div>
-        ${a.native ? '' : `<div><dt>${n.symbol} para a taxa</dt><dd class="${needsGas ? 'bad' : ''}">${num(nativeBal, 6)} ${n.symbol}</dd></div>`}
+        <div><dt>${t('send.network')}</dt><dd>${n.name}</dd></div>
+        <div><dt>${t('send.availLabel')}</dt><dd>${num(available, 9)} ${esc(a.symbol)}</dd></div>
+        <div><dt>${t('send.youSend')}</dt><dd id="sum-amount">—</dd></div>
+        <div><dt>${t('send.fee')}</dt><dd id="sum-fee">—</dd></div>
+        ${a.native ? '' : `<div><dt>${n.symbol}</dt><dd class="${needsGas ? 'bad' : ''}">${num(nativeBal, 6)} ${n.symbol}</dd></div>`}
       </dl>
       ${needsGas ? `<div class="note warn-note">Para enviar ${esc(a.symbol)} na rede ${n.name} você precisa de um pouco de <b>${n.symbol}</b> nesta carteira para pagar a taxa. Receber não custa nada.</div>` : ''}
       <div class="note">Envie apenas para endereços da rede <b>${n.name}</b>. Em corretoras, escolha a rede <b>${
         n.kind === 'sol' ? 'Solana (SPL)' : n.name
       }</b> na tela de depósito.</div>
-      <div class="note plain">Transações em blockchain não podem ser desfeitas.</div>
+      <div class="note plain">${t('send.irreversible')}</div>
     </aside>
   </div>`;
 
@@ -1170,39 +1173,39 @@ function historyView(): void {
   if (!S.acc) return;
   const acc = S.acc;
   const list = store.history().filter((h) => !!h.test === W.testMode && W.NETS[h.net]);
-  const when = (t: number): string =>
-    new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const when = (tMs: number): string =>
+    new Date(tMs).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const money = (v: number, cur?: store.FiatCurrency): string =>
-    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: (cur || P.cur).toUpperCase() }).format(v);
+    new Intl.NumberFormat(locale(), { style: 'currency', currency: (cur || P.cur).toUpperCase() }).format(v);
   const fees = list.reduce((sum, h) => sum + (h.feeFiat && h.cur === P.cur ? h.feeFiat : 0), 0);
   $('#content')!.innerHTML = `
   ${testBanner()}
   <header class="page-head">
     <div>
-      <div class="eyebrow">HISTÓRICO</div>
-      <div class="title">Transações e taxas</div>
+      <div class="eyebrow">${t('history.eyebrow')}</div>
+      <div class="title">${t('history.title')}</div>
     </div>
   </header>
   <div class="stat-row">
-    <div class="stat"><small>Envios</small><b>${list.length}</b></div>
-    <div class="stat"><small>Taxas pagas</small><b>${W.testMode ? 'grátis' : money(fees)}</b></div>
-    <div class="stat"><small>Último envio</small><b>${list[0] ? when(list[0].at) : '—'}</b></div>
+    <div class="stat"><small>${t('history.sent')}</small><b>${list.length}</b></div>
+    <div class="stat"><small>${t('history.fees')}</small><b>${W.testMode ? t('history.free') : money(fees)}</b></div>
+    <div class="stat"><small>${t('history.last')}</small><b>${list[0] ? when(list[0].at) : '—'}</b></div>
   </div>
   <section class="table">
-    <div class="table-bar"><div class="eyebrow">ENVIOS FEITOS NESTE APP</div></div>
-    <div class="tr th hist"><span>Data</span><span>Ativo</span><span>Valor</span><span>Taxa</span><span></span></div>
+    <div class="table-bar"><div class="eyebrow">${t('history.table')}</div></div>
+    <div class="tr th hist"><span>${t('history.col.date')}</span><span>${t('history.col.asset')}</span><span>${t('history.col.amount')}</span><span>${t('history.col.fee')}</span><span></span></div>
     ${list.map((h, i) => `
     <div class="tr hist">
       <span class="dim">${when(h.at)}</span>
       <span><b>${esc(h.symbol)}</b> <small>${netName(h.net)}</small></span>
-      <span><b>−${num(h.amount, 9)}</b> <small>para ${esc(String(h.to).slice(0, 5))}…${esc(String(h.to).slice(-4))}</small></span>
+      <span><b>−${num(h.amount, 9)}</b> <small>${esc(String(h.to).slice(0, 5))}…${esc(String(h.to).slice(-4))}</small></span>
       <span>${h.fee == null ? '—' : `${num(h.fee, 8)} <small>${esc(h.feeSymbol)}</small>${h.feeFiat ? `<small class="block">${money(h.feeFiat, h.cur)}</small>` : ''}`}</span>
-      <span><button class="btn ghost sm icon-only" data-tx="${i}" title="Ver no explorador">${I.ext}</button></span>
-    </div>`).join('') || '<div class="empty">Nenhum envio ainda. Cada envio feito por aqui aparece com a taxa paga.</div>'}
+      <span><button class="btn ghost sm icon-only" data-tx="${i}" title="${t('receive.explorer')}">${I.ext}</button></span>
+    </div>`).join('') || `<div class="empty">${t('history.empty')}</div>`}
   </section>
   <section class="panel explorers">
-    <div class="eyebrow">HISTÓRICO COMPLETO, COM RECEBIMENTOS</div>
-    <p class="muted">Tudo que entrou e saiu de cada rede fica registrado no explorador público.</p>
+    <div class="eyebrow">${t('history.explorers')}</div>
+    <p class="muted">${t('history.explorers.desc')}</p>
     <div class="row-btns wrap">${(Object.keys(W.NETS) as W.NetId[]).map((k) => `<button class="btn sec sm" data-exp="${k}">${I.ext}${W.NETS[k]!.name}</button>`).join('')}</div>
   </section>`;
   bindTestBanner();
@@ -1234,20 +1237,20 @@ async function receiveView(): Promise<void> {
 
   $('#content')!.innerHTML = `
   ${testBanner()}
-  <header class="page-head"><div><div class="eyebrow">RECEBER</div><h2 class="title">Seu endereço ${n.name}</h2></div></header>
+  <header class="page-head"><div><div class="eyebrow">${t('receive.eyebrow')}</div><h2 class="title">${t('receive.title', { name: n.name })}</h2></div></header>
   <div class="tabs">${(Object.entries(W.NETS) as [W.NetId, W.NetworkConfig][])
     .map(([id, x]) => `<button class="tab${id === net ? ' on' : ''}" data-net="${id}">${logo(x.symbol)}${x.name}</button>`)
     .join('')}</div>
   <section class="panel receive">
-    <div class="qr"><img src="${qr}" alt="QR code do endereço"></div>
+    <div class="qr"><img src="${qr}" alt="QR code"></div>
     <div class="receive-info">
-      <div class="eyebrow">ENDEREÇO ${n.name.toUpperCase()}</div>
+      <div class="eyebrow">${t('receive.addrLabel', { name: n.name.toUpperCase() })}</div>
       <div class="addr-chunks mono big-addr">${chunk(address)}</div>
       <div class="row-actions">
-        <button class="btn pri" id="copy">${I.copy}Copiar endereço</button>
-        <button class="btn ghost" id="explorer">${I.ext}Explorador</button>
+        <button class="btn pri" id="copy">${I.copy}${t('receive.copy')}</button>
+        <button class="btn ghost" id="explorer">${I.ext}${t('receive.explorer')}</button>
       </div>
-      <div class="eyebrow">SEUS ATIVOS NESTA REDE</div>
+      <div class="eyebrow">${t('receive.assets')}</div>
       <div class="pills">${accepted.map((a) => `<span class="pill">${coin(a, 20)}${esc(a.symbol)}</span>`).join('')}</div>
       <div class="note">Receber é gratuito. ${
         n.kind === 'sol'
@@ -1278,47 +1281,56 @@ const toggle = (id: string, on: boolean): string =>
 
 function settingsView(): void {
   if (!S.acc) return;
-  const lockOptions: [number, string][] = [[5, '5 minutos'], [15, '15 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Nunca']];
+  const lockOptions: [number, I18nKey][] = [[5, 'lock.5'], [15, 'lock.15'], [30, 'lock.30'], [60, 'lock.60'], [0, 'lock.0']];
+  const langOptions: [LangPref, string][] = [
+    ['auto', t('settings.lang.auto')],
+    ['pt', 'Português'],
+    ['en', 'English'],
+    ['es', 'Español'],
+  ];
   $('#content')!.innerHTML = `
-  <header class="page-head"><div><div class="eyebrow">CONFIGURAÇÕES</div><h2 class="title">Segurança e preferências</h2></div></header>
+  <header class="page-head"><div><div class="eyebrow">${t('settings.eyebrow')}</div><h2 class="title">${t('settings.title')}</h2></div></header>
   <div class="settings">
     <section class="group">
-      <div class="eyebrow">TESTES</div>
-      ${setRow('Modo de teste', 'Usa a rede Solana Devnet, com moedas grátis e sem valor. Treine envios e recebimentos sem arriscar dinheiro.', toggle('testMode', W.testMode))}
+      <div class="eyebrow">${t('settings.group.test')}</div>
+      ${setRow(t('settings.testMode'), t('settings.testMode.desc'), toggle('testMode', W.testMode))}
     </section>
     <section class="group">
-      <div class="eyebrow">SEGURANÇA</div>
-      ${S.canRemember ? setRow('Abrir sem senha neste computador', 'A chave fica protegida pelo Windows (DPAPI) e não abre em outro usuário ou outro PC.', toggle('remember', S.remembered)) : ''}
-      ${setRow('Pedir senha para enviar', 'Recomendado. Confirma a senha antes de cada transação.', toggle('askOnSend', P.askOnSend))}
-      ${setRow('Bloqueio automático', 'Bloqueia a carteira após um período sem uso.', `<select id="lockMin">${lockOptions
-        .map(([v, l]) => `<option value="${v}" ${P.lockMin === v ? 'selected' : ''}>${l}</option>`)
+      <div class="eyebrow">${t('settings.group.sec')}</div>
+      ${S.canRemember ? setRow(t('settings.remember'), t('settings.remember.desc'), toggle('remember', S.remembered)) : ''}
+      ${setRow(t('settings.askOnSend'), t('settings.askOnSend.desc'), toggle('askOnSend', P.askOnSend))}
+      ${setRow(t('settings.autoLock'), t('settings.autoLock.desc'), `<select id="lockMin">${lockOptions
+        .map(([v, k]) => `<option value="${v}" ${P.lockMin === v ? 'selected' : ''}>${t(k)}</option>`)
         .join('')}</select>`)}
-      ${setRow('Bloquear captura de tela', 'Impede prints e gravações da janela, inclusive por acesso remoto. As palavras de recuperação são sempre protegidas.', toggle('shield', P.shield))}
-      ${setRow('Detectar troca de endereço copiado', 'Avisa se algum programa alterar um endereço que você copiou.', toggle('clipGuard', P.clipGuard))}
+      ${setRow(t('settings.shield'), t('settings.shield.desc'), toggle('shield', P.shield))}
+      ${setRow(t('settings.clipGuard'), t('settings.clipGuard.desc'), toggle('clipGuard', P.clipGuard))}
     </section>
     <section class="group">
-      <div class="eyebrow">RECUPERAÇÃO</div>
-      ${setRow('Palavras de recuperação', 'Mostra as palavras depois de confirmar a senha.', `<button class="btn sec sm" id="s-seed">${I.eye}Mostrar</button>`)}
-      ${setRow('Arquivo de chaves', 'Arquivo .gcwallet protegido pela sua senha. Guarde fora deste computador.', `<div class="row-btns"><button class="btn ghost sm" id="s-import">${I.down}Importar</button><button class="btn sec sm" id="s-backup">${I.save}Exportar</button></div>`)}
-      ${setRow('Senha', 'Altera a senha que criptografa a carteira.', '<button class="btn sec sm" id="s-pass">Alterar</button>')}
+      <div class="eyebrow">${t('settings.group.rec')}</div>
+      ${setRow(t('settings.seed'), t('settings.seed.desc'), `<button class="btn sec sm" id="s-seed">${I.eye}${t('settings.seed.btn')}</button>`)}
+      ${setRow(t('settings.keyfile'), t('settings.keyfile.desc'), `<div class="row-btns"><button class="btn ghost sm" id="s-import">${I.down}${t('settings.import')}</button><button class="btn sec sm" id="s-backup">${I.save}${t('settings.export')}</button></div>`)}
+      ${setRow(t('settings.password'), t('settings.password.desc'), `<button class="btn sec sm" id="s-pass">${t('settings.password.btn')}</button>`)}
     </section>
     <section class="group">
-      <div class="eyebrow">PREFERÊNCIAS</div>
-      ${setRow('Iniciar com o Windows', 'Abre minimizado na bandeja. Fechar a janela mantém a GreenCodes Wallet rodando em segundo plano.', toggle('autostart', S.autostart))}
-      ${setRow('Moeda de exibição', 'Usada no saldo total e nas cotações.', `<div class="seg">${([['brl', 'BRL'], ['usd', 'USD']] as [store.FiatCurrency, string][])
+      <div class="eyebrow">${t('settings.group.prefs')}</div>
+      ${setRow(t('settings.autostart'), t('settings.autostart.desc'), toggle('autostart', S.autostart))}
+      ${setRow(t('settings.language'), t('settings.language.desc'), `<select id="langPref">${langOptions
+        .map(([v, l]) => `<option value="${v}" ${P.lang === v ? 'selected' : ''}>${l}</option>`)
+        .join('')}</select>`)}
+      ${setRow(t('settings.currency'), t('settings.currency.desc'), `<div class="seg">${([['brl', 'BRL'], ['usd', 'USD']] as [store.FiatCurrency, string][])
         .map(([v, l]) => `<button data-cur="${v}" class="${P.cur === v ? 'on' : ''}">${l}</button>`)
         .join('')}</div>`)}
     </section>
     <section class="group">
-      <div class="eyebrow">ENDEREÇOS</div>
+      <div class="eyebrow">${t('settings.group.addr')}</div>
       ${setRow('Bitcoin', `<span class="mono">${S.acc.addr.btc}</span>`, `<button class="btn ghost icon-only" data-copy="${S.acc.addr.btc}">${I.copy}</button>`)}
       ${setRow('Litecoin', `<span class="mono">${S.acc.addr.ltc}</span>`, `<button class="btn ghost icon-only" data-copy="${S.acc.addr.ltc}">${I.copy}</button>`)}
       ${setRow('Solana', `<span class="mono">${S.acc.addr.sol}</span>`, `<button class="btn ghost icon-only" data-copy="${S.acc.addr.sol}">${I.copy}</button>`)}
       ${setRow('Ethereum · BNB Chain · Polygon', `<span class="mono">${S.acc.addr.evm}</span>`, `<button class="btn ghost icon-only" data-copy="${S.acc.addr.evm}">${I.copy}</button>`)}
     </section>
     <section class="group danger">
-      <div class="eyebrow">ZONA DE PERIGO</div>
-      ${setRow('Apagar carteira deste computador', 'Remove a carteira e o acesso sem senha. Só volta com as palavras de recuperação ou um backup.', `<button class="btn danger sm" id="s-wipe">${I.trash}Apagar</button>`)}
+      <div class="eyebrow">${t('settings.group.danger')}</div>
+      ${setRow(t('settings.wipe'), t('settings.wipe.desc'), `<button class="btn danger sm" id="s-wipe">${I.trash}${t('settings.wipe.btn')}</button>`)}
     </section>
   </div>`;
 
@@ -1329,6 +1341,13 @@ function settingsView(): void {
     P.lockMin = Number((e.target as HTMLSelectElement).value);
     store.savePrefs();
     toast('Bloqueio automático atualizado', 'ok');
+  };
+  $<HTMLSelectElement>('#langPref')!.onchange = (e) => {
+    P.lang = (e.target as HTMLSelectElement).value as LangPref;
+    store.savePrefs();
+    document.documentElement.lang = locale();
+    toast(t('toast.langSaved'), 'ok');
+    render();
   };
   $$('[data-cur]').forEach((b) => {
     b.onclick = () => {
@@ -1512,6 +1531,7 @@ export async function start(): Promise<void> {
   listen('cofre://lock', () => { if (S.acc) lock(); }).catch(() => {});
 
   W.setTestMode(!!P.testMode);
+  document.documentElement.lang = locale();
 
   const [canRemember, autostart] = await Promise.all([
     store.rememberSupported(),

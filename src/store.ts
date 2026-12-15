@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { LangPref } from './i18n';
 import type { AssetRef, NetId } from './wallet';
 
 const LEGACY_KEY = 'cofre_vault_v1';
@@ -18,6 +19,7 @@ export interface VaultData {
 
 export interface Prefs {
   cur: FiatCurrency;
+  lang: LangPref;
   hideZero: boolean;
   askOnSend: boolean;
   lockMin: number;
@@ -73,6 +75,7 @@ function readJson<T extends object>(key: string, fallback: T): T {
 
 export const prefs: Prefs = readJson<Prefs>(PREFS_KEY, {
   cur: 'brl',
+  lang: 'auto',
   hideZero: false,
   askOnSend: true,
   lockMin: 15,
